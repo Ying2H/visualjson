@@ -1,0 +1,85 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { createApp } from '../src/server/app.js';
+import { ApiError } from '../src/server/wiki.js';
+import { DemoWiki, MemoryVault } from '../src/server/demo.js';
+
+const apps: FastifyInstance[] = [];
+afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
+async function setup() {
+  const wiki = new DemoWiki(); const vault = new MemoryVault();
+  const app = await createApp(wiki, vault, 4317, true); apps.push(app);
+  const session = await app.inject({ url: '/api/session', headers: { host: '127.0.0.1:4317' } });
+  const headers = { host: '127.0.0.1:4317', cookie: session.headers['set-cookie']!.toString().split(';')[0], 'x-visualjson-token': session.json().csrfToken };
+  return { app, wiki, vault, headers };
+}
+describe('local server boundaries', () => {
+  it('rejects hostile Host, Origin and CSRF headers', async () => {
+    const { app, headers } = await setup();
+    expect((await app.inject({ url: '/api/session', headers: { host: 'evil.example' } })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/session', headers: { ...headers, origin: 'https://evil.example' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/logout', headers: { ...headers, 'x-visualjson-token': '你'.repeat(64) }, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/logout', headers: { ...headers, 'x-visualjson-token': '' }, payload: {} })).statusCode).toBe(403);
+  });
+  it('allows only the five page IDs and never exposes Wiki secrets', async () => {
+    const { app, headers } = await setup();
+    expect((await app.inject({ url: '/api/pages/other', headers })).statusCode).toBe(400);
+    const response = await app.inject({ url: '/api/pages/items', headers });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).not.toMatch(/password|csrfToken|serialized/);
+  });
+  it('remembers the session, not the password, then clears it on logout', async () => {
+    const { app, headers, vault } = await setup();
+    const response = await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'User', password: 'example-secret' }, remember: true, continuing: false } });
+    expect(response.json().status).toBe('PASS');
+    expect(vault.value?.username).toBe('User');
+    expect(JSON.stringify(vault.value)).not.toContain('example-secret');
+    await app.inject({ method: 'POST', url: '/api/logout', headers, payload: {} });
+    expect(vault.value).toBeNull();
+  });
+  it('falls back to memory with an explicit warning if the system store is unavailable', async () => {
+    const vault = { load: async () => null, save: async () => { throw new Error('locked'); }, clear: async () => { throw new Error('locked'); } };
+    const app = await createApp(new DemoWiki(), vault, 4317); apps.push(app);
+    const initial = await app.inject({ url: '/api/session', headers: { host: '127.0.0.1:4317' } });
+    const headers = { host: '127.0.0.1:4317', cookie: initial.headers['set-cookie']!.toString().split(';')[0], 'x-visualjson-token': initial.json().csrfToken };
+    const response = await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'User', password: 'secret' }, remember: true, continuing: false } });
+    expect(response.json().status).toBe('PASS');
+    const session = (await app.inject({ url: '/api/session', headers })).json();
+    expect(session.remembered).toBe(false);
+    expect(session.notice).toContain('内存登录');
+  });
+  it('validates publish requests and rejects a revision or identity mismatch', async () => {
+    const { app, headers, wiki } = await setup();
+    wiki.username = 'User';
+    const page = wiki.pages.items;
+    const payload = { id: 'items', owner: 'User', expectedRevid: page.revid - 1, expectedPageid: page.pageid, text: page.text, starttimestamp: page.fetchedAt, summary: '' };
+    expect((await app.inject({ method: 'POST', url: '/api/publish', headers, payload })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: '/api/publish', headers, payload: { ...payload, expectedRevid: page.revid, owner: 'Other' } })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/publish', headers, payload: { ...payload, id: 'other' } })).statusCode).toBe(400);
+  });
+  it('still bootstraps a local session when the Wiki is offline', async () => {
+    const wiki = new DemoWiki();
+    wiki.identity = async () => { throw new ApiError('transport', 'offline', 502); };
+    const app = await createApp(wiki, new MemoryVault(), 4317); apps.push(app);
+    const response = await app.inject({ url: '/api/session', headers: { host: '127.0.0.1:4317' } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().canEdit).toBe(false);
+    expect(response.json().notice).toContain('本地草稿');
+    expect(response.json().csrfToken).toHaveLength(64);
+  });
+  it('verifies historical revisions only for permitted page IDs', async () => {
+    const { app, headers } = await setup();
+    expect((await app.inject({ url: '/api/pages/items/revisions/103', headers })).statusCode).toBe(200);
+    expect((await app.inject({ url: '/api/pages/items/revisions/101', headers })).statusCode).toBe(409);
+    expect((await app.inject({ url: '/api/pages/items/revisions/-1', headers })).statusCode).toBe(400);
+  });
+  it('previews unlock conditions with the actual Lua module without accessing Wiki state', async () => {
+    const { app, headers } = await setup();
+    const response = await app.inject({ method: 'POST', url: '/api/unlock-preview', headers, payload: { condition: { or: [{ type: 'use', item: 'A' }, { type: 'use', item: 'B' }], addition: 'night' } } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'known', text: '（使用A或B）且night' });
+    const invalid = await app.inject({ method: 'POST', url: '/api/unlock-preview', headers, payload: { condition: { and: [] } } });
+    expect(invalid.json()).toMatchObject({ status: 'error', code: 'empty-group' });
+  });
+});

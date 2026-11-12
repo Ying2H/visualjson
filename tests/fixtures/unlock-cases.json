@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "records": {
+    "月宫": {
+      "unlock": {
+        "and": [
+          { "type": "collection", "item": "环形山", "percent": 300 },
+          {
+            "or": [
+              { "type": "equipment", "item": "放大镜" },
+              { "type": "equipment", "item": "显微镜" }
+            ]
+          }
+        ]
+      }
+    },
+    "UFO": {
+      "unlock": {
+        "or": [
+          {
+            "or": [
+              { "type": "equipment", "item": "土钥匙" },
+              { "type": "equipment", "item": "便携式土钥匙" }
+            ]
+          },
+          {
+            "and": [
+              { "type": "have", "item": "塔顶钥匙" },
+              { "type": "collection", "item": "小型UFO", "percent": 200 }
+            ]
+          }
+        ]
+      }
+    },
+    "土星": {
+      "unlock": {
+        "and": [
+          { "type": "have", "item": "R.E.V.O." },
+          { "type": "have", "item": "小型土星" }
+        ]
+      }
+    }
+  }
+}
