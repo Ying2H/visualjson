@@ -15,7 +15,8 @@
     "test:lua": "vitest run tests/lua-unlock.test.ts",
     "unlock:capture": "node --import tsx scripts/capture-unlock-source.ts",
     "unlock:simulate": "node --import tsx scripts/simulate-unlock-migration.ts",
-    "unlock:deploy": "node --import tsx scripts/deploy-unlocks.ts"
+    "unlock:deploy": "node --import tsx scripts/deploy-unlocks.ts",
+    "wiki:docs": "node --import tsx scripts/update-item-documentation.ts"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",

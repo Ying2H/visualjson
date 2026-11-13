@@ -4,9 +4,11 @@
 
 ## 当前状态
 
-已实现五类表单、模块化解锁编辑与实际 Lua 预览、原始 JSON、草稿暂存与导入导出、放弃草稿并恢复最新线上内容、三方合并、修订保护和安全会话存储。已通过 167 项单元/集成测试、18 项浏览器测试；此前发布的地点解锁重构已通过全部 18 个地点的真实 MediaWiki／Scribunto 渲染验证。本步只更新本地编辑器，没有再次修改 Wiki。
+已实现五类表单、模块化解锁编辑与实际 Lua 预览、原始 JSON、草稿暂存与导入导出、放弃草稿并恢复最新线上内容、三方合并、修订保护和安全会话存储。已通过 182 项单元/集成测试；编辑器阶段18项浏览器测试通过，此前地点解锁重构也已通过全部18个地点的真实 MediaWiki／Scribunto 渲染验证。
 
 已读取真实站点数据并保存离线回归样例。2026-11-12 按用户授权使用 `.env` 的 BotPassword 发布四个地点相关页面，没有创建线上测试页面；详见[发布记录](docs/WIKI_DEPLOYMENT.md)。
+
+2026-11-13 按当前线上 Lua 与数据更新[物品样板文档](https://wum.hetonger.cn/wiki/物品样板文档)，修订2101；只修改文档，不修改 Lua 或数据，详见[文档更新记录](docs/ITEM_DOCUMENTATION.md)。
 
 ## 启动
 
@@ -110,5 +112,6 @@ npm run lua:demo -- lua/simulation/locations-v2.json
 - [验收记录与尚未实测的边界](docs/VERIFICATION.md)
 - [Wiki 发布记录](docs/WIKI_DEPLOYMENT.md)
 - [解锁编辑器与放弃草稿](docs/UNLOCK_EDITOR.md)
+- [物品样板文档更新记录](docs/ITEM_DOCUMENTATION.md)
 
 账号、密码、Cookie、Token 和运行时凭据不得写入仓库或草稿文件。请勿在聊天中提供真实密码；实现后在本地登录界面输入。

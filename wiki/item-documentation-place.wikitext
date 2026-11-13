@@ -1,0 +1,158 @@
+=== 第一步：地点信息 ===
+
+在 [[:模板:地点信息/json]] 的 <code>records</code> 内，增加'''不带“旅行”后缀'''的地点名。'''地点表当前只接受 <code>schemaVersion: 2</code>'''；其他四张物品数据表仍使用版本1，不要一起改版本号。
+
+以下是无需解锁地点的整页结构示例。已有地点表只新增或修改对应记录，'''不要整页覆盖'''；<code>cost</code> 中的0是有效数字，请改为实际花费。
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "schemaVersion": 2,
+  "records": {
+    "填写地点名": {
+      "cost": 0,
+      "hours": null,
+      "distance": null,
+      "experience": null,
+      "descriptions": {}
+    }
+  }
+}
+</nowiki></pre>
+
+{| class="wikitable"
+! 字段 !! 必填性与含义
+|-
+| <code>cost</code> || 必填有限非负数字，每次旅行消耗的啥币；不能省略、置空或写成字符串。
+|-
+| <code>hours</code> || 可选有限非负数字，保底时长，单位小时；1小时30分填写 <code>1.5</code>。
+|-
+| <code>distance</code> || 可选有限非负数字，发言基数。
+|-
+| <code>experience</code> || 可选有限非负数字，经验基数，可以为小数。
+|-
+| <code>descriptions</code> || 必填对象，可以为空对象 <code>{}</code>；键为正整数档位字符串，例如 <code>"100"</code>，值为纯文本字符串。空白、缺省档位与字符串 <code>"无"</code> 的显示规则见收集度说明。
+|-
+| <code>unlock</code> || 可选的解锁条件对象。'''省略整个字段表示无需解锁'''；有要求时填写下面的基本条件、逻辑组或非空文字节点。
+|}
+
+<code>hours</code>、<code>distance</code>、<code>experience</code> 可分别省略，或填写 <code>null</code>、空字符串 <code>""</code>、纯空白字符串，隐藏对应数值说明；数字0仍显示为0。三项全空时，简介后的数值说明只显示旅行花费。
+
+==== 基本解锁条件 ====
+
+结构由 [[:模块:地点解锁]] 校验和生成说明；这些字段只负责 Wiki 展示，'''不会查询玩家状态或执行游戏解锁'''。
+
+{| class="wikitable"
+! 条件 !! <code>unlock</code> 的示例值 !! 含义与约束
+|-
+| 持有 || <code>{"type":"have","item":"透明珠子"}</code> || 持有该物品；<code>count</code> 可省略，默认1。填写时必须为正整数，例如 <code>{"type":"have","item":"透明珠子","count":2}</code> 显示“持有至少2个透明珠子”。
+|-
+| 收集度 || <code>{"type":"collection","item":"环形山","percent":300}</code> || 收集度达到300%；<code>percent</code> 必填有限非负数字，可以为小数。300%写300，不写3、0.3或字符串 <code>"300%"</code>。
+|-
+| 装备 || <code>{"type":"equipment","item":"放大镜"}</code> || “装备有放大镜”；不要用 <code>have</code> 代替装备要求。
+|-
+| 使用 || <code>{"type":"use","item":"阿波罗？号"}</code> || “使用阿波罗？号”；不推断物品是否消耗、使用次数或装备状态。
+|-
+| 纯文字 || <code>{"text":"完成指定科研"}</code> || 用于尚未结构化的条件。无 <code>type</code> 的文字节点必须有非空 <code>text</code>；不要写 <code>"type":"text"</code>。
+|}
+
+基本条件的 <code>item</code> 必须是准确的非空物品名。<code>count</code> 只用于 <code>have</code>，<code>percent</code> 只用于 <code>collection</code>；装备与使用条件不接受这些数值字段。物品名由模块生成链接，说明文本本身按纯文本转义。
+
+==== 全部满足与任一满足 ====
+
+<code>and</code> 表示'''全部满足'''，<code>or</code> 表示'''任一满足'''。值必须是至少含一个条件对象的数组，子节点可以继续嵌套逻辑组。'''一个节点只能选择 <code>and</code>、<code>or</code> 或一种 <code>type</code>'''，不能把它们并列写在同一对象中。
+
+以下是当前月宫的 <code>unlock</code>：环形山收集度达到300%，且装备放大镜或显微镜。
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "and": [
+    {"type": "collection", "item": "环形山", "percent": 300},
+    {
+      "or": [
+        {"type": "equipment", "item": "放大镜"},
+        {"type": "equipment", "item": "显微镜"}
+      ]
+    }
+  ]
+}
+</nowiki></pre>
+
+以下是当前 UFO 的两条替代路线：装备土钥匙或便携式土钥匙；或者持有塔顶钥匙且小型UFO收集度达到200%。
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "or": [
+    {
+      "or": [
+        {"type": "equipment", "item": "土钥匙"},
+        {"type": "equipment", "item": "便携式土钥匙"}
+      ]
+    },
+    {
+      "and": [
+        {"type": "have", "item": "塔顶钥匙"},
+        {"type": "collection", "item": "小型UFO", "percent": 200}
+      ]
+    }
+  ]
+}
+</nowiki></pre>
+
+以下是当前北月的使用道具条件，不是持有或装备条件：
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "or": [
+    {"type": "use", "item": "阿波罗？号"},
+    {"type": "use", "item": "阿波罗？号S"}
+  ]
+}
+</nowiki></pre>
+
+当前太阳要求持有光环，且满足“时间位于20:00至次日6:00”或“持有回溯之钟”之一。时间仍是文字条件，模块不读取时钟、不推断时区：
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "and": [
+    {"type": "have", "item": "光环"},
+    {
+      "or": [
+        {"text": "时间位于20:00至次日6:00"},
+        {"type": "have", "item": "回溯之钟"}
+      ]
+    }
+  ]
+}
+</nowiki></pre>
+
+以上各框都是'''单个 <code>unlock</code> 的值'''，应放到 <code>records</code> 中对应地点的 <code>unlock</code> 后，不能独立覆盖地点表。模块按结构生成“且／或”及必要括号，不要把不同路线展平后改变原意；同类简单条件可能合并为“持有A和B”“装备有A或B”“使用A或B”。
+
+==== 文字替代与补充条件 ====
+
+每个基本条件或逻辑组都可以附加 <code>text</code>、<code>addition</code>，两者必须是字符串：
+
+* 非空 <code>text</code> '''只替代当前节点的显示文字'''。在子节点上填写不会覆盖其他分支；在根节点上填写才会替代整棵条件树的主体文字。原结构仍须完整合法，不能用文字隐藏空组、非法数量或未知字段。
+* 非空 <code>addition</code> 在'''当前节点'''的结果后以“且”连接；即使有 <code>text</code> 替代也会保留。放在某条路线中只限制那条路线；放在根组上才限制所有路线。
+* 有合法结构时，空白 <code>text</code> 不替代自动表述，空白 <code>addition</code> 不追加。纯文字节点的 <code>text</code> 不能空白；仅有 <code>addition</code> 也不是合法条件。
+* 两种文字均按纯文本显示，换行写 <code>\n</code>；Wiki 链接、模板和 HTML 不会作为排版执行。需要链接或复杂排版时使用旅行页的 <code>怎么去</code> 参数。
+
+下面的组保留结构，但显示为“完成指定科研且仅限活动期间”，并非只显示替代文字：
+<pre class="mw-code mw-code-json"><nowiki>
+{
+  "or": [
+    {"type": "have", "item": "示例物品甲"},
+    {"type": "use", "item": "示例物品乙"}
+  ],
+  "text": "完成指定科研",
+  "addition": "仅限活动期间"
+}
+</nowiki></pre>
+
+时间、活动、概率进入或尚未结构化的游戏要求可以如实保留为文字条件或补充；不要猜测额外的数量、消耗或触发机制。
+
+==== 前往说明的优先级与错误检查 ====
+
+前往模块先使用非空页面参数 <code>怎么去</code>，再使用非空旧参数 <code>解锁方法</code>；没有页面覆盖时，才读取并校验地点数据，生成“解锁条件：……。”。未填写 <code>unlock</code> 时显示“无需解锁。”，不再使用旧的未知解锁缺省文案。
+
+页面覆盖只替换“怎么去？”的正文，不会修改 JSON，也不会替其他模块修复非法数据。地点记录缺失时，简介仍有缺省提示；不能仅凭“无需解锁”断定地点已正确登记。
+
+'''不再接受旧格式：'''地点记录中的 <code>entryEquipment</code>、<code>entryDisabled</code>，以及条件中的 <code>any_of</code>、<code>items</code>、<code>equipment</code> 列表、<code>collection</code> 旧字段、<code>currency</code>、<code>amount</code> 等。装备条件统一写入 <code>unlock</code>；没有专用类型的要求使用非空 <code>text</code>，不要给条件对象随意新增字段。
+
+每个地点的条件树最多'''8层、200个节点'''，根节点算第1层，逻辑组也计入节点数。<code>{}</code>、<code>{"text":""}</code>、<code>{"and":[]}</code>、<code>{"or":[]}</code> 都不是“无需解锁”；没有要求时直接删除整个 <code>unlock</code> 字段。
+
+保存失败或出现“物品数据异常”时，检查地点表版本、字段类型、非空物品名、正整数数量、非负收集度、空组及旧字段。'''JSON 语法正确不等于通过 Lua 校验'''；应同时预览旅行页的简介、前往和地点描述。
