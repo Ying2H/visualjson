@@ -4,13 +4,15 @@
 
 ## 当前状态
 
-已实现五类表单、模块化解锁编辑与实际 Lua 预览、原始 JSON、草稿暂存与导入导出、放弃草稿并恢复最新线上内容、三方合并、修订保护和安全会话存储。仓库隔离后保留159项单元/集成测试；Wiki 发布保护测试已迁至独立仓库。编辑器阶段18项浏览器测试通过，此前地点解锁重构也已通过全部18个地点的真实 MediaWiki／Scribunto 渲染验证。
+已实现六类业务JSON表单（新增钓鱼）、模块化解锁编辑与实际 Lua 预览、原始 JSON、草稿暂存与导入导出、放弃草稿并恢复最新线上内容、三方合并、修订保护和安全会话存储。Wiki 模块／模板发布工具已迁至独立仓库；本仓库仅允许指定业务JSON表，不管理Wiki页面或文件上传。最新验证结果见[验收记录](docs/VERIFICATION.md)。
 
 已读取真实站点数据并保存离线回归样例。2026-11-12 按用户授权使用 `.env` 的 BotPassword 发布四个地点相关页面，没有创建线上测试页面；详见[发布记录](docs/WIKI_DEPLOYMENT.md)。
 
 2026-11-13 按当前线上 Lua 与数据更新[物品样板文档](https://wum.hetonger.cn/wiki/物品样板文档)，修订2101；只修改文档，不修改 Lua 或数据，详见[文档更新记录](docs/ITEM_DOCUMENTATION.md)。
 
 2026-11-17，Wiki Lua／模板开发与管理页面发布工具已隔离到 `D:\Project\otherthings\wymbot-wiki`。本仓库不再提供 `unlock:deploy`／`wiki:docs` 命令，五页可视化业务编辑范围不变。解锁预览仍使用本仓库的只读 Lua 副本，不依赖相邻仓库；见[隔离记录](docs/REPOSITORY_SPLIT.md)。
+
+随后按用户要求新增 `模板:钓鱼掉落/json` 支持，业务JSON白名单扩为六张。只同步已发布的JSON契约，不加载或覆盖Wiki仓库Lua，不登录／修改线上数据；新增表仍需用户在界面查看差异并确认发布。见[钓鱼编辑器](docs/FISHING_EDITOR.md)。
 
 ## 启动
 
@@ -66,7 +68,7 @@ npm run test:e2e
 npm run smoke
 ```
 
-`npm run smoke -- --live` 仅检查真实 Wiki 的五页读取，不登录、不编辑；其他自动化测试使用离线样例或模拟 API。
+`npm run smoke -- --live` 仅检查真实 Wiki 的六张业务JSON读取，不登录、不编辑；其他自动化测试使用离线样例或模拟 API。
 
 ## 本地 Lua 解锁模拟
 
@@ -95,11 +97,12 @@ npm run lua:demo -- lua/simulation/locations-v2.json
 - `模板:物品掉落/json`
 - `模板:物品信息/json`
 - `模板:能否SB洪/json`
+- `模板:钓鱼掉落/json`
 
 ## 已确认的方向
 
 - Windows 优先，在本机启动服务，通过浏览器使用。
-- 五套专用表单，配合搜索、原始 JSON 编辑及提交差异预览。
+- 六套专用表单，配合搜索、原始 JSON 编辑及提交差异预览；钓鱼表内分钓场／分解两组，共用一份草稿。
 - 支持新增、复制、修改、删除、改名；跨页面关联只提示，不自动联动修改。
 - 自动本地暂存、刷新及重启后的恢复、草稿文件导入导出。
 - 三方合并：可明确判断无冲突的修改合并，有冲突时人工确认，禁止静默覆盖。
@@ -115,5 +118,6 @@ npm run lua:demo -- lua/simulation/locations-v2.json
 - [Wiki 发布记录](docs/WIKI_DEPLOYMENT.md)
 - [解锁编辑器与放弃草稿](docs/UNLOCK_EDITOR.md)
 - [物品样板文档更新记录](docs/ITEM_DOCUMENTATION.md)
+- [钓鱼 JSON 编辑器与隔离边界](docs/FISHING_EDITOR.md)
 
 账号、密码、Cookie、Token 和运行时凭据不得写入仓库或草稿文件。请勿在聊天中提供真实密码；实现后在本地登录界面输入。

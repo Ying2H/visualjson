@@ -108,6 +108,21 @@ details[open] > summary { margin-bottom: 16px; }
 .drop-percentage input { padding-right: 21px; appearance: textfield; }
 .drop-percentage input::-webkit-inner-spin-button, .drop-percentage input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
 .drop-percentage > span { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--muted); pointer-events: none; }
+.fishing-sections { margin: 14px 12px 0; }
+.fishing-sections button { flex: 1; min-width: 0; }
+.fishing-catches { min-width: 550px; }
+.fishing-products { min-width: 830px; }
+.fishing-table th:nth-child(1) { width: 26%; }
+.fishing-table th:nth-child(2) { width: 80px; }
+.fishing-table th:last-child { width: 30px; }
+.fishing-products th:nth-child(3) { width: 170px; }
+.fishing-row input, .fishing-row select { padding: 5px 7px; font-size: 13px; height: 32px; }
+.fishing-quantity { display: flex; gap: 4px; align-items: center; }
+.fishing-quantity select { width: 62px; flex: 0 0 62px; padding-right: 0; }
+.fishing-baits { margin-top: 7px; }
+.fishing-baits summary { font-size: 11px; }
+.fishing-bait-row { display: flex; align-items: center; gap: 4px; margin: 6px 0; }
+.fishing-baits[open] > summary { margin-bottom: 8px; }
 .more-menu { position: relative; }
 .more-menu summary { list-style: none; padding: 5px 8px; font-size: 15px; letter-spacing: 2px; }
 .more-menu summary::-webkit-details-marker { display: none; }

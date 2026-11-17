@@ -1,6 +1,7 @@
-import { Ajv } from 'ajv';
+import { Ajv, type ValidateFunction } from 'ajv';
 import { parseJson } from './json.js';
 import { isObject, type JsonObject, type PageId } from './model.js';
+import { fishingDataIssues } from './fishing.js';
 
 const text = { type: 'string' };
 const number = { type: 'number' };
@@ -37,7 +38,7 @@ const drop = {
   allOf: [{ if: { properties: { probabilityStatus: { const: 'known' } } }, then: { required: ['probability'] } }],
 };
 const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true });
-const validators = Object.fromEntries((['locations', 'recipes', 'drops', 'items', 'shops'] as PageId[]).map((id) => [id, ajv.compile({
+const validators: Record<string, ValidateFunction> = Object.fromEntries((['locations', 'recipes', 'drops', 'items', 'shops'] as const).map((id) => [id, ajv.compile({
   type: 'object', required: ['schemaVersion', id === 'drops' ? 'pools' : 'records'],
   ...(id === 'locations' ? {
     $defs: { unlock: unlockNode },
@@ -49,10 +50,37 @@ const validators = Object.fromEntries((['locations', 'recipes', 'drops', 'items'
   },
 })]));
 
+const fishingName = { type: 'string', pattern: '\\S', maxLength: 800 };
+const fishingQuantity = { anyOf: [quantity, { type: 'string', maxLength: 800 }, { type: 'null' }] };
+validators.fishing = ajv.compile({
+  type: 'object', required: ['schemaVersion', 'grounds', 'disassembly'], additionalProperties: false,
+  properties: {
+    schemaVersion: { const: 1 },
+    grounds: { type: 'object', maxProperties: 5000, propertyNames: fishingName, additionalProperties: {
+      type: 'array', maxItems: 5000, items: {
+        type: 'object', required: ['item'], additionalProperties: false,
+        properties: { item: fishingName, rewardType: { enum: ['item', 'wum'] }, smallToBigBaits: { type: 'array', minItems: 1, maxItems: 5000, items: fishingName }, ordinaryCatch: { const: true } },
+        allOf: [{ if: { required: ['ordinaryCatch'] }, then: { required: ['smallToBigBaits'] } }],
+      },
+    } },
+    disassembly: { type: 'object', maxProperties: 5000, propertyNames: fishingName, additionalProperties: {
+      type: 'array', minItems: 1, maxItems: 5000, items: {
+        type: 'object', required: ['probabilityStatus'], additionalProperties: false,
+        properties: { item: fishingName, rewardType: { enum: ['item', 'currency', 'none'] }, probabilityStatus: { enum: ['known', 'unknown'] }, probability: { type: 'number', minimum: 0, maximum: 1 }, minQuantity: fishingQuantity, maxQuantity: fishingQuantity },
+        allOf: [
+          { if: { required: ['rewardType'], properties: { rewardType: { const: 'none' } } }, then: { not: { anyOf: [{ required: ['item'] }, { required: ['minQuantity'] }, { required: ['maxQuantity'] }] } }, else: { required: ['item'] } },
+          { if: { properties: { probabilityStatus: { const: 'known' } } }, then: { required: ['probability'] }, else: { not: { required: ['probability'] } } },
+        ],
+      },
+    } },
+  },
+});
+
 export function validationErrors(id: PageId, document: JsonObject): string[] {
   const validate = validators[id];
   validate(document);
   const issues = (validate.errors ?? []).slice(0, 12).map((error) => `${error.instancePath || '/'} ${error.message ?? '无效数据'}`);
+  if (id === 'fishing') return [...issues, ...fishingDataIssues(document)].slice(0, 12);
   if (id === 'locations' && document.schemaVersion === 2 && isObject(document.records)) {
     for (const [name, record] of Object.entries(document.records)) if (isObject(record) && isObject(record.unlock)) {
       let count = 0;

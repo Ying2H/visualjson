@@ -12,3 +12,5 @@
 历史文档中的 `scripts/deploy-unlocks.ts`、`scripts/item-documentation-*.ts`、`scripts/update-item-documentation.ts` 等路径，迁移后指独立 Wiki 仓库内同名路径。既往发布记录不构成新的线上授权。
 
 本步骤仅仓库隔离与本地钓鱼 Lua 开发，没有登录 Wiki 或修改线上页面。
+
+随后用户另行要求在VisualJSON支持钓鱼JSON：本地业务白名单扩为六张，新增固定 `模板:钓鱼掉落/json`；不增加Lua／模板／物品页／上传管理接口，不同步相邻Wiki源码或凭据。原五表保留、解锁只读预览副本保持不变，见[钓鱼编辑器](FISHING_EDITOR.md)。

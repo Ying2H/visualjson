@@ -66,14 +66,14 @@ export function valueAt(root: Json, path: Path): Json | undefined {
   return value;
 }
 
-export function renameRecord(text: string, oldName: string, newName: string): string {
+export function renameRecord(text: string, oldName: string, newName: string, collection: 'records' | 'grounds' | 'disassembly' = 'records'): string {
   if (!newName.trim()) throw new Error('名称不能为空');
-  const records = parseJson(text).records;
+  const records = parseJson(text)[collection];
   if (!isObject(records) || !Object.hasOwn(records, oldName)) throw new Error('条目不存在');
   if (oldName === newName) return text;
   if (Object.hasOwn(records, newName)) throw new Error('名称已存在');
   const index = Object.keys(records).indexOf(oldName);
   const value = records[oldName];
-  const removed = editText(text, ['records', oldName], undefined);
-  return applyEdits(removed, modify(removed, ['records', newName], value, { formattingOptions: formatting(text), getInsertionIndex: () => index }));
+  const removed = editText(text, [collection, oldName], undefined);
+  return applyEdits(removed, modify(removed, [collection, newName], value, { formattingOptions: formatting(text), getInsertionIndex: () => index }));
 }

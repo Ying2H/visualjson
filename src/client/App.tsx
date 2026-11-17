@@ -6,6 +6,7 @@ import { editText, equal, parseJson, reconcileText, renameRecord } from '../shar
 import { mergeDocuments, resolveConflicts, type Conflict } from '../shared/merge.js';
 import { isObject, PAGES, SITE, type Draft, type Identity, type Json, type JsonObject, type LoginField, type PageId, type Path, type Snapshot } from '../shared/model.js';
 import { validateText, validationErrors } from '../shared/schema.js';
+import { fishingEntries, type FishingSection } from '../shared/fishing.js';
 import { EntryEditor } from './components/Editors.js';
 import { Modal } from './components/Modal.js';
 
@@ -69,6 +70,7 @@ export default function App() {
   const discarding = useRef<PageId | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const [active, setActive] = useState<PageId>('locations');
+  const [fishingSection, setFishingSection] = useState<FishingSection>('grounds');
   const [selected, setSelected] = useState<Partial<Record<PageId, string>>>({});
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState<'form' | 'source'>('form');
@@ -189,9 +191,9 @@ export default function App() {
     const value = parseJson(current.lastValid);
     return { value, syntax, issues: syntax ? [] : validationErrors(active, value) };
   }, [current?.text, current?.lastValid, active]);
-  const entries = useMemo(() => active === 'drops'
+  const entries = useMemo(() => active === 'fishing' ? fishingEntries(parsed.value, fishingSection) : active === 'drops'
     ? (Array.isArray(parsed.value.pools) ? parsed.value.pools.map((value, index) => ({ key: String(index), name: isObject(value) ? String(value.name ?? '') : `无效条目 ${index + 1}`, value, path: ['pools', index] as Path })) : [])
-    : (isObject(parsed.value.records) ? Object.entries(parsed.value.records).map(([key, value]) => ({ key, name: key, value, path: ['records', key] as Path })) : []), [active, parsed.value]);
+    : (isObject(parsed.value.records) ? Object.entries(parsed.value.records).map(([key, value]) => ({ key, name: key, value, path: ['records', key] as Path })) : []), [active, parsed.value, fishingSection]);
   const chosen = entries.find((entry) => entry.key === selected[active]) ?? entries[0];
   const visible = entries.filter((entry) => entry.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const dirtyPages = PAGES.filter(({ id }) => documents[id] && documents[id]!.text !== documents[id]!.base.text).map(({ id }) => id);
@@ -202,6 +204,13 @@ export default function App() {
       const value = parseJson(state.lastValid);
       if (isObject(value.records)) Object.keys(value.records).forEach((name) => names.add(name));
       if (Array.isArray(value.pools)) for (const pool of value.pools) if (isObject(pool) && Array.isArray(pool.drops)) for (const drop of pool.drops) if (isObject(drop) && typeof drop.item === 'string') names.add(drop.item);
+      if (id === 'fishing') {
+        if (isObject(value.disassembly)) Object.keys(value.disassembly).forEach((name) => names.add(name));
+        for (const section of ['grounds', 'disassembly'] as const) for (const entry of fishingEntries(value, section)) if (Array.isArray(entry.value)) for (const row of entry.value) if (isObject(row)) {
+          if ((!row.rewardType || row.rewardType === 'item') && typeof row.item === 'string') names.add(row.item);
+          if (Array.isArray(row.smallToBigBaits)) for (const bait of row.smallToBigBaits) if (typeof bait === 'string') names.add(bait);
+        }
+      }
     }
     return [...names].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }, [documents]);
@@ -213,13 +222,17 @@ export default function App() {
       if (Array.isArray(value)) return value.some(contains);
       return isObject(value) && Object.entries(value).some(([key, child]) => key === chosen!.name || contains(child));
     }
-    for (const { id, label } of PAGES) if (id !== active && documents[id]) {
+    for (const { id, label } of PAGES) if ((id !== active || id === 'fishing') && documents[id]) {
       const root = parseJson(documents[id]!.lastValid);
       if (isObject(root.records)) for (const [name, value] of Object.entries(root.records)) if (name === chosen.name || contains(value)) matches.push(`${label} · ${name}`);
       if (Array.isArray(root.pools)) for (const pool of root.pools) if (isObject(pool) && (pool.name === chosen.name || contains(pool.drops))) matches.push(`${label} · ${pool.name}`);
+      if (id === 'fishing') for (const section of ['grounds', 'disassembly'] as const) for (const entry of fishingEntries(root, section)) {
+        if (id === active && entry.key === chosen.key) continue;
+        if (entry.name === chosen.name || contains(entry.value)) matches.push(`钓鱼 · ${section === 'grounds' ? '钓场' : '分解'} · ${entry.name}`);
+      }
     }
     return matches;
-  }, [chosen?.name, active, documents]);
+  }, [chosen?.name, chosen?.key, active, documents]);
 
   function changeText(id: PageId, text: string) {
     update((old) => {
@@ -244,18 +257,18 @@ export default function App() {
       else {
         if (!newName.trim()) throw new Error('名称不能为空');
         if (entries.some((entry) => entry.name === newName && (operation !== 'rename' || entry.key !== chosen?.key))) throw new Error('名称已存在');
-        if (operation === 'rename' && chosen) text = active === 'drops' ? editText(text, [...chosen.path, 'name'], newName) : renameRecord(text, chosen.name, newName);
+        if (operation === 'rename' && chosen) text = active === 'drops' ? editText(text, [...chosen.path, 'name'], newName) : renameRecord(text, chosen.name, newName, active === 'fishing' ? fishingSection : 'records');
         else {
-          const defaults: Record<PageId, Json> = { locations: { cost: 0, hours: 0, descriptions: {} }, recipes: { 配方: [1, ['', 1]], 信息: '', 类别: 'item' }, drops: { name: newName, kind: 'travel', drops: [] }, items: {}, shops: '能' };
+          const defaults: Record<PageId, Json> = { locations: { cost: 0, hours: 0, descriptions: {} }, recipes: { 配方: [1, ['', 1]], 信息: '', 类别: 'item' }, drops: { name: newName, kind: 'travel', drops: [] }, items: {}, shops: '能', fishing: fishingSection === 'grounds' ? [] : [{ item: '', probabilityStatus: 'unknown' }] };
           const value = operation === 'copy' && chosen ? structuredClone(chosen.value) : defaults[active];
           if (active === 'drops') {
             if (!isObject(value)) throw new Error('掉落池结构无效');
             text = editText(text, ['pools'], [...(Array.isArray(parsed.value.pools) ? parsed.value.pools : []), { ...value, name: newName }]);
-          } else text = editText(text, ['records', newName], value);
+          } else text = editText(text, [active === 'fishing' ? fishingSection : 'records', newName], value);
         }
       }
       changeText(active, text);
-      setSelected((old) => ({ ...old, [active]: operation === 'delete' ? '' : active === 'drops' ? operation === 'rename' ? chosen?.key : String(entries.length) : newName }));
+      setSelected((old) => ({ ...old, [active]: operation === 'delete' ? '' : active === 'fishing' ? JSON.stringify([fishingSection, newName]) : active === 'drops' ? operation === 'rename' ? chosen?.key : String(entries.length) : newName }));
       setSearch(''); setModal(null);
     } catch (error) { setNotice(message(error)); }
   }
@@ -378,7 +391,9 @@ export default function App() {
     <nav className="page-tabs" aria-label="数据页面">{PAGES.map((page) => <button key={page.id} className={active === page.id ? 'active' : ''} aria-current={active === page.id ? 'page' : undefined} onClick={() => { setActive(page.id); setSearch(''); }}>{page.label}{dirtyPages.includes(page.id) && <span className="dirty-dot" aria-label="有本地更改" />}</button>)}</nav>
     {notice && <div className="notice" role="status"><span>{notice}</span><button className="icon-button" aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
     <main className="workspace">
-      <aside className="entry-sidebar"><div className="search-row"><input placeholder="搜索条目" aria-label="搜索条目" value={search} onChange={(event) => setSearch(event.target.value)} /><button className="icon-button add-button" aria-label="新增条目" disabled={!current || Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('add')}>+</button></div><div className="entry-list" aria-label="条目列表">{visible.map((entry) => <button key={entry.key} className={chosen?.key === entry.key ? 'selected' : ''} onClick={() => setSelected({ ...selected, [active]: entry.key })}>{entry.name}</button>)}{!visible.length && <p className="empty-list">{loading ? '加载中…' : search ? '无匹配条目' : '暂无条目'}</p>}</div><footer className="sidebar-footer"><span>{entries.length} 条</span><button className="quiet" disabled={busy} onClick={() => { void refresh(); }}>重新读取</button></footer></aside>
+      <aside className="entry-sidebar">
+        {active === 'fishing' && <div className="segmented fishing-sections" role="group" aria-label="钓鱼数据分类">{(['grounds', 'disassembly'] as const).map((section) => <button key={section} className={fishingSection === section ? 'active' : ''} aria-pressed={fishingSection === section} onClick={() => { setFishingSection(section); setSearch(''); }}>{section === 'grounds' ? '钓场' : '分解'}</button>)}</div>}
+        <div className="search-row"><input placeholder="搜索条目" aria-label="搜索条目" value={search} onChange={(event) => setSearch(event.target.value)} /><button className="icon-button add-button" aria-label="新增条目" disabled={!current || Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('add')}>+</button></div><div className="entry-list" aria-label="条目列表">{visible.map((entry) => <button key={entry.key} className={chosen?.key === entry.key ? 'selected' : ''} onClick={() => setSelected({ ...selected, [active]: entry.key })}>{entry.name}</button>)}{!visible.length && <p className="empty-list">{loading ? '加载中…' : search ? '无匹配条目' : '暂无条目'}</p>}</div><footer className="sidebar-footer"><span>{entries.length} 条</span><button className="quiet" disabled={busy} onClick={() => { void refresh(); }}>重新读取</button></footer></aside>
       <section className="editor-panel">
         <div className="editor-toolbar"><div className="segmented"><button className={mode === 'form' ? 'active' : ''} onClick={() => setMode('form')}>表单</button><button className={mode === 'source' ? 'active' : ''} onClick={() => setMode('source')}>JSON</button></div><div className="draft-actions"><button className="quiet" onClick={() => fileInput.current?.click()}>导入</button><button className="quiet" disabled={!current} onClick={() => { if (current) { try { downloadDraft(draftOf(active, current, owner.current)); } catch (error) { setNotice(message(error)); } } }}>导出草稿</button><button className="quiet" disabled={!current || busy} onClick={() => { setNotice(''); setModal('discard'); }}>放弃草稿</button></div></div>
         {current?.stale && <div className="inline-notice" role="alert">其他标签页已更新草稿。请先导出当前内容，再<button className="quiet" onClick={() => setModal('restore')}>恢复最新草稿</button>。</div>}
@@ -386,7 +401,7 @@ export default function App() {
         {parsed.issues.length > 0 && <details className="validation-details"><summary>{parsed.issues.length} 项数据需要检查</summary><ul>{parsed.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
         <div className="editor-content">{!current ? <div className="empty-editor">{loading ? '正在读取 Wiki…' : '读取失败，请重新读取'}</div> : mode === 'source'
           ? <Suspense fallback={<p className="muted">加载编辑器…</p>}><SourceEditor text={current.text} readOnly={current.stale} onChange={(text) => { if (!current.stale) changeText(active, text); }} /></Suspense>
-          : chosen ? <><div className="entry-heading"><h1>{chosen.name}</h1><details className="more-menu" key={`${active}:${chosen.key}`}><summary aria-label="条目操作">•••</summary><div><button disabled={Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('copy')}>复制</button><button disabled={Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('rename')}>改名</button><button disabled={Boolean(parsed.syntax) || current.stale} className="danger" onClick={() => startOperation('delete')}>删除</button></div></details></div><fieldset disabled={Boolean(parsed.syntax) || current.stale}><EntryEditor key={`${active}:${chosen.key}`} id={active} value={chosen.value} change={changeEntry} version={typeof parsed.value.schemaVersion === 'number' ? parsed.value.schemaVersion : undefined} onShowSource={() => setMode('source')} /></fieldset>{references.length > 0 && <details className="section-details references"><summary>相关条目 · {references.length}</summary><ul>{references.map((reference, index) => <li key={index}>{reference}</li>)}</ul></details>}</>
+          : chosen ? <><div className="entry-heading"><h1>{chosen.name}</h1><details className="more-menu" key={`${active}:${chosen.key}`}><summary aria-label="条目操作">•••</summary><div><button disabled={Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('copy')}>复制</button><button disabled={Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('rename')}>改名</button><button disabled={Boolean(parsed.syntax) || current.stale} className="danger" onClick={() => startOperation('delete')}>删除</button></div></details></div><fieldset disabled={Boolean(parsed.syntax) || current.stale}><EntryEditor key={`${active}:${chosen.key}`} id={active} value={chosen.value} change={changeEntry} fishingSection={fishingSection} version={typeof parsed.value.schemaVersion === 'number' ? parsed.value.schemaVersion : undefined} onShowSource={() => setMode('source')} /></fieldset>{references.length > 0 && <details className="section-details references"><summary>相关条目 · {references.length}</summary><ul>{references.map((reference, index) => <li key={index}>{reference}</li>)}</ul></details>}</>
           : <div className="empty-editor"><button onClick={() => startOperation('add')}>新增条目</button></div>}</div>
         <footer className="editor-footer"><span aria-live="polite">{current?.saved ?? ''}</span>{current && <a href={`${SITE}/index.php?title=${encodeURIComponent(current.base.title)}&oldid=${current.base.revid}`} target="_blank" rel="noreferrer">基准修订 {current.base.revid}</a>}</footer>
       </section>

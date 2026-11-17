@@ -86,7 +86,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
   }));
   app.get<{ Params: { id: string } }>('/api/pages/:id', async (request) => locked(async () => {
     let definition;
-    try { definition = pageDefinition(request.params.id); } catch { throw new ApiError('page', '只允许编辑指定的五个页面'); }
+    try { definition = pageDefinition(request.params.id); } catch { throw new ApiError('page', '只允许编辑指定的六张业务JSON表'); }
     const page = await wiki.read(definition.id);
     await persist();
     return page;

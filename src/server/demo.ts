@@ -10,6 +10,15 @@ export const samples: Record<PageId, JsonObject> = {
   drops: { schemaVersion: 1, testData: false, description: '离线演示', pools: [{ name: '地球旅行', kind: 'travel', drops: [{ item: '淡水', probabilityStatus: 'known', probability: 0.25, minQuantity: 0, maxQuantity: 3, note: '' }, { item: '淡水', probabilityStatus: 'unknown', minQuantity: 1, maxQuantity: 1 }] }] },
   items: { schemaVersion: 1, testData: false, records: { 淡水: { '100': '清澈的水', '10000': '' }, 空物品: {} } },
   shops: { schemaVersion: 1, testData: false, records: { 淡水: '能', 神奇方块: '仅申必物品' } },
+  fishing: { schemaVersion: 1, grounds: {
+    海洋钓场: [{ item: '海鳅' }, { item: '变异wum', rewardType: 'wum' }],
+    月饼钓场: [{ item: '月壤月饼', smallToBigBaits: ['莲蓉月饼', '锶瓜月饼', '五仁月饼', '蓝莓月饼', '芒果月饼', '玫瑰豆沙月饼', '铪密瓜月饼', '蜂蜜月饼'] }],
+    云海钓场: [{ item: '大气能量' }, { item: '流星碎片', smallToBigBaits: ['大气能量'] }, { item: '闪光wum', rewardType: 'wum', smallToBigBaits: ['大气能量'] }],
+    宇宙钓场: [{ item: '星屑' }],
+  }, disassembly: {
+    海鳅: [{ item: '鱼骨头', probabilityStatus: 'known', probability: 0.5, minQuantity: 1, maxQuantity: 3 }, { item: '骨粉', probabilityStatus: 'known', probability: 0.02, minQuantity: 1, maxQuantity: 1 }, { item: '啥币', rewardType: 'currency', probabilityStatus: 'known', probability: 0.48, minQuantity: 80, maxQuantity: 160 }],
+    星屑: [{ item: '星星粉末', probabilityStatus: 'known', probability: 0.5, minQuantity: 1, maxQuantity: 1 }, { rewardType: 'none', probabilityStatus: 'known', probability: 0.5 }],
+  } },
 };
 
 export class DemoWiki implements WikiPort {

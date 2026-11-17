@@ -10,6 +10,7 @@ export const PAGES = [
   { id: 'drops', label: '掉落', title: '模板:物品掉落/json' },
   { id: 'items', label: '物品信息', title: '模板:物品信息/json' },
   { id: 'shops', label: 'SB洪', title: '模板:能否SB洪/json' },
+  { id: 'fishing', label: '钓鱼', title: '模板:钓鱼掉落/json' },
 ] as const;
 export type PageId = (typeof PAGES)[number]['id'];
 

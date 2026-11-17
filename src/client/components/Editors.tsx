@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { isObject, type Json, type JsonObject, type PageId, type Path } from '../../shared/model.js';
 import UnlockEditor from './unlock/UnlockEditor.js';
+import FishingEditor from './FishingEditor.js';
+import type { FishingSection } from '../../shared/fishing.js';
 type Change = (path: Path, value: Json | undefined) => void;
 
 function Field({ label, value, onChange, numeric = false, multiline = false, suggestions = false }: { label: string; value: Json | undefined; onChange: (value: Json | undefined) => void; numeric?: boolean; multiline?: boolean; suggestions?: boolean }) {
@@ -86,7 +88,8 @@ function DropEditor({ data, change }: { data: JsonObject; change: Change }) {
   </>;
 }
 
-export function EntryEditor({ id, value, change, version, onShowSource }: { id: PageId; value: Json; change: Change; version?: number; onShowSource?: () => void }) {
+export function EntryEditor({ id, value, change, version, onShowSource, fishingSection = 'grounds' }: { id: PageId; value: Json; change: Change; version?: number; onShowSource?: () => void; fishingSection?: FishingSection }) {
+  if (id === 'fishing') return <FishingEditor value={value} section={fishingSection} change={change} />;
   if (id === 'shops') {
     const options = [...new Set(['能', '仅申必物品', '仅更申必物品', typeof value === 'string' ? value : ''])];
     return <label className="field compact-field"><span>可购买状态</span><select value={typeof value === 'string' ? value : ''} onChange={(event) => change([], event.target.value)}>{options.map((state) => <option key={state} value={state}>{state || '空记录'}</option>)}</select></label>;

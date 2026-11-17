@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WikiClient } from '../src/server/wiki.js';
 import { DemoWiki } from '../src/server/demo.js';
-import { parseJson } from '../src/shared/json.js';
+import { editText, parseJson } from '../src/shared/json.js';
+import type { PageId } from '../src/shared/model.js';
 
-function harness(options: { race?: boolean; loseResponse?: boolean; badToken?: boolean; loggedOut?: boolean } = {}) {
-  const page = new DemoWiki().pages.items;
+function harness(options: { race?: boolean; loseResponse?: boolean; badToken?: boolean; loggedOut?: boolean; id?: PageId } = {}) {
+  const page = new DemoWiki().pages[options.id ?? 'items'];
   const edited = vi.fn();
   let tokenCalls = 0;
   const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -21,10 +22,11 @@ function harness(options: { race?: boolean; loseResponse?: boolean; badToken?: b
       if (options.loseResponse) throw new Error('network lost');
       return respond({ edit: { result: 'Success', newrevid: page.revid } });
     }
+    expect(params.get('titles')).toBe(page.title);
     return respond({ curtimestamp: page.fetchedAt, query: { pages: [{ title: page.title, pageid: page.pageid, contentmodel: 'json', actions: { edit: true }, revisions: [{ revid: page.revid, timestamp: page.timestamp, slots: { main: { content: page.text } } }] }] } });
   }) as unknown as typeof fetch;
   const wiki = new WikiClient(fetcher);
-  const text = JSON.stringify({ ...parseJson(page.text), extra: 'edited' });
+  const text = page.id === 'fishing' ? editText(page.text, ['grounds', '海洋钓场', 0, 'item'], '新海鳅') : JSON.stringify({ ...parseJson(page.text), extra: 'edited' });
   const input = { id: page.id, owner: 'User', expectedRevid: page.revid, expectedPageid: page.pageid, starttimestamp: page.fetchedAt, text, summary: '' };
   return { wiki, input, edited, page };
 }
@@ -64,6 +66,22 @@ describe('MediaWiki publish protocol', () => {
   it('never silently falls back to anonymous editing', async () => {
     const { wiki, input, edited } = harness({ loggedOut: true });
     await expect(wiki.publish(input)).rejects.toMatchObject({ code: 'assertuserfailed' });
+    expect(edited).not.toHaveBeenCalled();
+  });
+  it('uses only the new fixed fishing JSON title with the same protections', async () => {
+    const { wiki, input, edited } = harness({ id: 'fishing' });
+    expect((await wiki.publish(input)).title).toBe('模板:钓鱼掉落/json');
+    const params = edited.mock.calls[0][0] as URLSearchParams;
+    expect(params.get('title')).toBe('模板:钓鱼掉落/json');
+    expect(params.get('baserevid')).toBe(String(input.expectedRevid));
+    expect(params.get('nocreate')).toBe('1');
+    expect(params.has('createonly')).toBe(false);
+  });
+  it('refuses an invalid fishing pool or concurrent revision before issuing an edit', async () => {
+    const { wiki, input, edited } = harness({ id: 'fishing' });
+    const invalid = parseJson(editText(input.text, ['disassembly', '海鳅', 0, 'probability'], 0.9));
+    await expect(wiki.publish({ ...input, text: JSON.stringify(invalid) })).rejects.toMatchObject({ code: 'validation' });
+    await expect(wiki.publish({ ...input, expectedRevid: 1 })).rejects.toMatchObject({ code: 'editconflict' });
     expect(edited).not.toHaveBeenCalled();
   });
 });
