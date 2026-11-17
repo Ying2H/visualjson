@@ -49,7 +49,7 @@ npm run lua:demo -- lua/simulation/locations-v2.json
 - `scripts/unlock-migration.ts`、`scripts/simulate-unlock-migration.ts`：仅供部署前模拟，将旧快照转换成新格式并通过 Lua 校验；不是兼容层。
 - `tests/unlock-migration.test.ts`：验证 18 个地点的转换、字段保真及歧义拒绝。
 - `lua/place_data.lua`、`lua/place_intro.lua`：已发布的地点消费端模块。
-- `scripts/deploy-unlocks.ts`：固定四页的部署脚本，默认只读预检查，只有 `--apply` 读取 BotPassword 并发布。
+- 相邻 `wymbot-wiki` 仓库的 `scripts/deploy-unlocks.ts`：固定四页的历史部署脚本，默认只读预检查。管理 Wiki 页面发布工具已从 VisualJSON 移除；旧发布授权不自动延续。
 
 Fengari 是 MIT 许可的开源 Lua VM，使用 **Lua 5.3 语义**。模块使用 Lua 5.1 可用语法和标准功能；本机没有原生 Lua 5.1，但部署后已经通过真实 Scribunto 的全部 18 条地点路线验证。
 

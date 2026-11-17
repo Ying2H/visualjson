@@ -2,6 +2,8 @@
 
 日期：2026-11-13。按用户授权，只更新 [物品样板文档](https://wum.hetonger.cn/wiki/物品样板文档)，没有修改 Lua、模板或游戏数据，没有创建测试页面。
 
+2026-11-17 仓库隔离后，本文中的 Wiki 脚本／章节源码路径位于相邻 `wymbot-wiki` 仓库；原部署备份仍保留在 VisualJSON 的忽略目录。见[隔离记录](REPOSITORY_SPLIT.md)。
+
 ## 发布结果
 
 - 页面 ID：1387；内容模型：`wikitext`。
