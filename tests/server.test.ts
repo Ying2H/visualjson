@@ -98,13 +98,15 @@ describe('local server boundaries', () => {
     const invalid = await app.inject({ method: 'POST', url: '/api/unlock-preview', headers, payload: { condition: { and: [] } } });
     expect(invalid.json()).toMatchObject({ status: 'error', code: 'empty-group' });
   });
-  it('limits scans to a logged-in session, enforces the request interval and invalidates a canceled scan', async () => {
+  it('limits scans to a logged-in session, enforces the scan settings and invalidates a canceled scan', async () => {
     const { app, headers } = await setup();
-    const payload = { descriptions: true, images: true, omitFragments: true, intervalMs: 250 };
-    const start = (options = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
+    const payload = { descriptions: true, images: true, omitFragments: true, intervalMs: 100 };
+    const start = (options: typeof payload & { concurrency?: number } = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
     expect((await start()).statusCode).toBe(401);
     await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'Scanner' }, remember: false, continuing: false } });
-    expect((await start({ ...payload, intervalMs: 249 })).statusCode).toBe(400);
+    expect((await start({ ...payload, intervalMs: 99 })).statusCode).toBe(400);
+    expect((await start({ ...payload, concurrency: 0 })).statusCode).toBe(400);
+    expect((await start({ ...payload, concurrency: 7 })).statusCode).toBe(400);
     const started = await start();
     expect(started.json()).toMatchObject({ status: 'scanning', progress: { phase: 'inventory', steps: 3 } });
     const url = `/api/game-scans/${started.json().id}`;

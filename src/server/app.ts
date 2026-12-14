@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { GAME_API_INTERVAL, type GameScanOptions } from '../shared/game-scan.js';
+import { GAME_API_INTERVAL, GAME_SCAN_CONCURRENCY, type GameScanOptions } from '../shared/game-scan.js';
 import { pageDefinition, PAGES, type PublishRequest } from '../shared/model.js';
 import { GameScan } from './game-scan.js';
 import { ApiError, type WikiPort } from './wiki.js';
@@ -147,6 +147,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     schema: { body: { type: 'object', additionalProperties: false, required: ['descriptions', 'images', 'omitFragments', 'intervalMs'], properties: {
       descriptions: { type: 'boolean' }, images: { type: 'boolean' }, omitFragments: { type: 'boolean' },
       intervalMs: { type: 'integer', minimum: GAME_API_INTERVAL.min, maximum: GAME_API_INTERVAL.max },
+      concurrency: { type: 'integer', minimum: GAME_SCAN_CONCURRENCY.min, maximum: GAME_SCAN_CONCURRENCY.max, default: GAME_SCAN_CONCURRENCY.default },
     } } },
   }, async (request) => {
     if (!cachedUsername) throw new ApiError('gamesession', '请先登录 Wiki', 401);

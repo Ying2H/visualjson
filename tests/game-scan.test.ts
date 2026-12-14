@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { applyGameDraft, planGameDraft } from '../src/client/game-draft.js';
 import { editText, parseJson, valueAt } from '../src/shared/json.js';
@@ -5,7 +6,7 @@ import { DemoWiki } from '../src/server/demo.js';
 import { GameScan } from '../src/server/game-scan.js';
 import { WikiClient } from '../src/server/wiki.js';
 
-const settings = { descriptions: false, images: false, omitFragments: true, intervalMs: 0 };
+const settings = { descriptions: false, images: false, omitFragments: true, intervalMs: 0, concurrency: 1 };
 
 describe('game scan', () => {
   it('reads every inventory page and only proposes names when optional scans are off', async () => {
@@ -45,6 +46,33 @@ describe('game scan', () => {
       expect(upload).not.toHaveBeenCalled();
       expect(await scan.upload(wiki, [1])).toEqual([{ id: 1, status: 'uploaded' }]);
       expect(upload.mock.calls[0][0].filename).toBe('星光矿石.png');
+    } finally { scan.close(); }
+  });
+
+  it('keeps optional reads within the configured concurrency and shares the request interval', async () => {
+    const wiki = new DemoWiki(); wiki.username = 'Scanner';
+    const inventory = wiki.gameInventory.bind(wiki);
+    const requests: { page: number; query: string; time: number }[] = [];
+    let inFlight = 0;
+    let peak = 0;
+    vi.spyOn(wiki, 'gameInventory').mockImplementation(async (page, query, options) => {
+      await options.beforeRequest?.(options.signal);
+      requests.push({ page, query, time: performance.now() });
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      try {
+        await wait(45, undefined, { signal: options.signal });
+        return await inventory(page, query, {});
+      } finally { inFlight--; }
+    });
+    const scan = new GameScan('Scanner', { ...settings, descriptions: true, intervalMs: 15, concurrency: 2 });
+    try {
+      await scan.run(wiki);
+      expect(scan.state.status).toBe('ready');
+      expect(requests.slice(0, 2).map(({ page, query }) => [page, query])).toEqual([[1, ''], [2, '']]);
+      expect(requests).toHaveLength(6);
+      expect(peak).toBe(2);
+      expect(requests.slice(1).every(({ time }, index) => time - requests[index].time >= 14)).toBe(true);
     } finally { scan.close(); }
   });
 

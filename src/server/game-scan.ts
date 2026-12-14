@@ -74,6 +74,28 @@ export class GameScan {
     this.state = { id: this.id, status: 'scanning', progress: this.progress(phase, completed, total) };
   }
 
+  private async scanItems<T>(phase: 'descriptions' | 'images', items: InventoryItem[], scan: (item: InventoryItem, index: number) => Promise<T>): Promise<T[]> {
+    const { signal } = this.controller;
+    let cursor = 0;
+    let completed = 0;
+    const results: T[] = [];
+    this.report(phase, completed, items.length);
+    const worker = async () => {
+      while (!signal.aborted && cursor < items.length) {
+        const index = cursor++;
+        try {
+          results[index] = await scan(items[index], index);
+          if (!signal.aborted) this.report(phase, ++completed, items.length);
+        } catch (error) {
+          this.controller.abort(error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.options.concurrency, items.length) }, worker));
+    signal.throwIfAborted();
+    return results;
+  }
+
   private readonly request: RemoteRequestOptions = {
     signal: this.controller.signal,
     beforeRequest: async (signal) => {
@@ -144,30 +166,23 @@ export class GameScan {
       if (new Set(items.map((item) => item.name)).size !== items.length) throw new ApiError('inventorychanged', '背包含有无法按名称区分的同名物品');
       const changes: GameItemChange[] = items.map(({ name }) => ({ name, missing: valueAt(root, ['records', name]) === undefined, descriptions: [] }));
 
-      const descriptionFailures: string[] = [];
+      let descriptionFailures: string[] = [];
       if (this.options.descriptions) {
-        this.report('descriptions', 0, items.length);
-        for (const [i, item] of items.entries()) {
-          this.controller.signal.throwIfAborted();
+        const failures = await this.scanItems('descriptions', items, async (item, i) => {
           try { changes[i].descriptions = compareDescriptions(root, await this.details(wiki, item)); }
-          catch (error) { stopOnSessionError(error, this.controller.signal); descriptionFailures.push(item.name); }
-          this.report('descriptions', i + 1, items.length);
-        }
+          catch (error) { stopOnSessionError(error, this.controller.signal); return item.name; }
+        });
+        descriptionFailures = failures.filter((name): name is string => name !== undefined);
       }
 
-      const images: GameImageReview[] = [];
+      let images: GameImageReview[] = [];
       if (this.options.images) {
         const eligible = items.filter((item) => item.name !== '开盒机' && item.id !== '开盒机');
         const stems = eligible.map((item) => fileStem(item.name));
         const duplicates = new Set(stems.filter((stem, i) => stem && stems.indexOf(stem) !== i));
-        this.report('images', 0, eligible.length);
-        for (const [i, item] of eligible.entries()) {
-          this.controller.signal.throwIfAborted();
-          images.push(duplicates.has(stems[i])
-            ? { id: i, name: item.name, status: 'unavailable', wikiFiles: [], message: '有多个物品对应同一个 Wiki 文件名' }
-            : await this.inspectImage(wiki, item, i, stems[i]));
-          this.report('images', i + 1, eligible.length);
-        }
+        images = await this.scanItems<GameImageReview>('images', eligible, async (item, i) => duplicates.has(stems[i])
+          ? { id: i, name: item.name, status: 'unavailable', wikiFiles: [], message: '有多个物品对应同一个 Wiki 文件名' }
+          : this.inspectImage(wiki, item, i, stems[i]));
       }
       this.controller.signal.throwIfAborted();
       this.state = { id: this.id, status: 'ready', result: {
@@ -177,7 +192,8 @@ export class GameScan {
     } catch (error) {
       this.uploads.clear();
       this.bytes = 0;
-      this.state = { id: this.id, status: 'failed', message: failureMessage(error, this.controller.signal.aborted ? '扫描已取消' : '扫描失败，请重试') };
+      const cancelled = error instanceof DOMException && error.name === 'AbortError';
+      this.state = { id: this.id, status: 'failed', message: failureMessage(error, cancelled ? '扫描已取消' : '扫描失败，请重试') };
     } finally { this.scheduleExpiry(); }
   }
 

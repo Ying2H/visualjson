@@ -1,13 +1,19 @@
 import { expect, test } from '@playwright/test';
 
-test('sets the interval, reviews the full game scan, uploads selected images and publishes only the local draft', async ({ page, request }) => {
+test('persists scan settings and keeps compact bulk text and image selections independent', async ({ page, request }) => {
   const session = await request.get('/api/session');
   await request.post('/api/logout', { headers: { 'x-visualjson-token': (await session.json()).csrfToken }, data: {} });
-  await page.setViewportSize({ width: 500, height: 780 });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.addInitScript(() => localStorage.setItem('visualjson-game-api-interval', '360'));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '地球', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('spinbutton', { name: 'API 访问间隔（毫秒）' }).fill('250');
+  const interval = page.getByRole('spinbutton', { name: 'API 访问间隔（毫秒）' });
+  const concurrency = page.getByRole('spinbutton', { name: '扫描并发数' });
+  await expect(interval).toHaveValue('360');
+  await expect(concurrency).toHaveValue('2');
+  await interval.fill('100');
+  await concurrency.fill('3');
   await page.getByRole('button', { name: '保存设置' }).click();
   await page.reload();
   await page.getByRole('button', { name: '登录', exact: true }).click();
@@ -19,7 +25,7 @@ test('sets the interval, reviews the full game scan, uploads selected images and
   await expect(range.getByRole('checkbox', { name: '背包扫描' })).toBeChecked();
   await expect(range.getByRole('checkbox', { name: '背包扫描' })).toBeDisabled();
   await expect(range.getByRole('checkbox', { name: '省略碎片' })).toBeChecked();
-  await expect(range.getByText(/访问间隔 250 毫秒/)).toBeVisible();
+  await expect(range.getByText(/访问间隔 100 毫秒，扫描并发数 3/)).toBeVisible();
   await range.getByRole('checkbox', { name: '描述扫描' }).check();
   await range.getByRole('checkbox', { name: '图片扫描' }).check();
   await range.getByRole('button', { name: '开始扫描' }).click();
@@ -29,25 +35,52 @@ test('sets the interval, reviews the full game scan, uploads selected images and
 
   const result = page.getByRole('dialog', { name: '确认扫描结果' });
   await expect(result.getByText(/已扫描 5 件物品，省略 1 件碎片/)).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(500);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await expect(result.getByText(/01234碎片/)).toHaveCount(0);
-  const water = result.locator('.scan-row').filter({ hasText: '淡水 · 描述差异' });
-  await water.getByText('修改预览').click();
-  await expect(water.getByText('清澈的水')).toBeVisible();
-  await water.getByRole('checkbox').uncheck();
-  await result.getByRole('checkbox', { name: /开盒机.*新增物品/ }).uncheck();
-  await result.getByRole('checkbox', { name: /暗色种子.*新增物品/ }).uncheck();
+  const newItems = result.getByRole('region', { name: '新增物品', exact: true });
+  const newDescriptions = result.getByRole('region', { name: '新增描述', exact: true });
+  const modified = result.getByRole('region', { name: '修改描述', exact: true });
+  const allText = result.getByRole('group', { name: '全部文本' });
+  await expect(newItems.getByRole('checkbox')).toHaveCount(3);
+  expect(await newItems.locator('.scan-row-controls').first().evaluate((row) => row.getBoundingClientRect().height)).toBeLessThanOrEqual(34);
+  await modified.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(modified.getByText('清澈的水')).toBeVisible();
+  await allText.getByRole('button', { name: '全不选' }).click();
+  await expect(result.getByRole('button', { name: /应用到本地草稿（0）/ })).toBeDisabled();
+  await allText.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(result.getByRole('button', { name: /应用到本地草稿（5）/ })).toBeEnabled();
+  await allText.getByRole('button', { name: '全不选' }).click();
+  await newItems.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(newDescriptions.getByRole('checkbox')).not.toBeChecked();
+  await newItems.getByRole('button', { name: '全不选' }).click();
+  await newDescriptions.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(newItems.getByRole('checkbox', { name: '星光矿石', exact: true })).toBeChecked();
+  await expect(newItems.getByRole('checkbox', { name: '开盒机', exact: true })).not.toBeChecked();
+  await modified.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(result.getByRole('button', { name: /应用到本地草稿（3）/ })).toBeEnabled();
+  await modified.getByRole('button', { name: '全不选' }).click();
+  await expect(result.getByRole('button', { name: /应用到本地草稿（2）/ })).toBeEnabled();
+
+  await result.getByRole('button', { name: '图片', exact: true }).click();
+  await expect(newItems).toHaveCount(0);
   await result.getByText(/其余图片核对结果/).click();
   await expect(result.getByText(/暗色种子 · 图片未解锁/)).toBeVisible();
   await expect(result.getByRole('checkbox', { name: /开盒机.*图片/ })).toHaveCount(0);
   await expect(result.getByRole('button', { name: /上传选中图片/ })).toBeDisabled();
-
-  const mineral = result.locator('.scan-row').filter({ hasText: '星光矿石 · 新增图片' });
-  await mineral.getByText('图片预览').click();
+  const allImages = result.getByRole('group', { name: '全部图片' });
+  await allImages.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(result.getByRole('button', { name: /上传选中图片（2）/ })).toBeEnabled();
+  await allImages.getByRole('button', { name: '全不选' }).click();
+  const mineral = result.getByRole('region', { name: '新增图片', exact: true });
+  await mineral.getByRole('button', { name: '预览', exact: true }).click();
   await expect(mineral.getByRole('img', { name: '星光矿石的游戏图片' })).toBeVisible();
-  await mineral.getByRole('checkbox').check();
+  await mineral.getByRole('button', { name: '全选', exact: true }).click();
+  await result.getByRole('button', { name: '文本 · 2' }).click();
+  await expect(result.getByRole('button', { name: /应用到本地草稿（2）/ })).toBeEnabled();
+  await result.getByRole('button', { name: '图片 · 1' }).click();
   await result.getByRole('button', { name: /上传选中图片（1）/ }).click();
   await expect(mineral.getByText('已上传')).toBeVisible();
+  await result.getByRole('button', { name: '文本 · 2' }).click();
   await result.getByRole('button', { name: /应用到本地草稿（2）/ }).click();
   await expect(result.getByText(/已应用到物品信息草稿/)).toBeVisible();
   const before = await page.request.get('/api/pages/items');

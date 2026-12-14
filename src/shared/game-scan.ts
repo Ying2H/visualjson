@@ -1,10 +1,15 @@
-export const GAME_API_INTERVAL = { default: 500, min: 250, max: 10_000 } as const;
+export const GAME_API_INTERVAL = { default: 500, min: 100, max: 10_000 } as const;
+export const GAME_SCAN_CONCURRENCY = { default: 2, min: 1, max: 6 } as const;
 
-export interface GameScanOptions {
+export interface GameApiSettings {
+  intervalMs: number;
+  concurrency: number;
+}
+
+export interface GameScanOptions extends GameApiSettings {
   descriptions: boolean;
   images: boolean;
   omitFragments: boolean;
-  intervalMs: number;
 }
 
 export interface GameDescriptionChange {

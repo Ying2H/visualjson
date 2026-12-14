@@ -8,7 +8,7 @@ import { isObject, PAGES, SITE, type Draft, type Identity, type Json, type JsonO
 import { validateText, validationErrors } from '../shared/schema.js';
 import { fishingEntries, type FishingSection } from '../shared/fishing.js';
 import { EntryEditor } from './components/Editors.js';
-import { GameScanDialog, GameScanSettings, readGameInterval } from './components/GameScanDialog.js';
+import { GameScanDialog, GameScanSettings, readGameScanSettings } from './components/GameScanDialog.js';
 import { Modal } from './components/Modal.js';
 
 const SourceEditor = lazy(() => import('./components/SourceEditor.js'));
@@ -79,7 +79,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState<'login' | 'operation' | 'logout' | 'review' | 'selectPublish' | 'results' | 'restore' | 'transfer' | 'import' | 'discard' | 'scan' | 'settings' | null>(null);
-  const [gameInterval, setGameInterval] = useState(readGameInterval);
+  const [gameSettings, setGameSettings] = useState(readGameScanSettings);
   const [operation, setOperation] = useState<Operation>('add');
   const [newName, setNewName] = useState('');
   const [review, setReview] = useState<Review | null>(null);
@@ -416,10 +416,10 @@ export default function App() {
       </section>
     </main>
     <datalist id="item-names">{itemNames.map((name) => <option key={name} value={name} />)}</datalist>
-    {modal === 'scan' && <GameScanDialog username={identity.username} interval={gameInterval} itemText={documents.items?.text} itemStale={documents.items?.stale}
+    {modal === 'scan' && <GameScanDialog username={identity.username} settings={gameSettings} itemText={documents.items?.text} itemStale={documents.items?.stale}
       onApply={applyGameChanges} onClose={() => setModal(null)} onLogin={() => setModal('login')} />}
-    {modal === 'settings' && <GameScanSettings interval={gameInterval} onClose={() => setModal(null)} onSave={(value, persisted) => {
-      setGameInterval(value); setModal(null); setNotice(persisted ? `已保存 API 访问间隔 ${value} 毫秒` : '本地设置存储不可用，间隔仅应用于当前页面');
+    {modal === 'settings' && <GameScanSettings settings={gameSettings} onClose={() => setModal(null)} onSave={(value, persisted) => {
+      setGameSettings(value); setModal(null); setNotice(persisted ? '已保存扫描设置' : '本地设置存储不可用，设置仅应用于当前页面');
     }} />}
     <input ref={fileInput} type="file" accept=".json" hidden onChange={(event) => {
       const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
