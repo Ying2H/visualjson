@@ -148,6 +148,24 @@ details[open] > summary { margin-bottom: 16px; }
 .dialog-form { display: flex; flex-direction: column; gap: 20px; }
 .dialog-actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding-top: 20px; margin-top: 4px; }
 .dialog-actions > .muted { margin-right: auto; }
+.scan-progress { display: block; width: 100%; height: 14px; accent-color: var(--accent); }
+.scan-section { margin: 14px 0 20px; }
+.scan-section h3 { margin: 0 0 10px; font-size: 14px; }
+.scan-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.scan-row > .checkbox { flex-wrap: wrap; overflow-wrap: anywhere; }
+.scan-row > p { margin: 4px 0 0 23px; }
+.scan-child { padding-left: 18px; }
+.scan-caution { color: var(--muted); }
+.scan-preview { margin: 5px 0 0 23px; font-size: 13px; }
+.scan-preview summary, .scan-section > details summary { cursor: pointer; color: var(--muted); }
+.scan-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 8px 16px; }
+.scan-preview-grid dt, .scan-image-preview figcaption { font-size: 12px; color: var(--muted); }
+.scan-preview-grid dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.scan-image-preview { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 8px 0; }
+.scan-image-preview figure { margin: 0; min-width: 120px; max-width: 100%; overflow-wrap: anywhere; }
+.scan-image-preview img { width: 112px; height: 92px; padding: 4px; object-fit: contain; border: 1px solid var(--border); border-radius: 5px; }
+.scan-checked-images { margin: 8px 0; padding-left: 18px; line-height: 1.7; overflow-wrap: anywhere; }
+.scan-actions { position: sticky; bottom: 0; background: #fff; padding-bottom: 8px; border-top: 1px solid var(--border); }
 .review-content { display: flex; flex-direction: column; gap: 20px; }
 .conflict h3 { font-size: 12px; overflow-wrap: anywhere; }
 .conflict-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
@@ -219,6 +237,8 @@ details[open] > summary { margin-bottom: 16px; }
   .field-grid { gap: 12px; }
 }
 @media (max-width: 540px) {
+  .app-header { height: auto; min-height: 68px; flex-wrap: wrap; gap: 6px; padding: 10px 0; }
+  .header-actions { margin-left: auto; }
   .workspace { grid-template-columns: 128px minmax(0, 1fr); }
   .search-row { padding: 12px 7px 8px; gap: 1px; }
   .search-row input { padding: 7px; font-size: 11px; }

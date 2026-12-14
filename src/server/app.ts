@@ -1,7 +1,9 @@
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { GAME_API_INTERVAL, type GameScanOptions } from '../shared/game-scan.js';
 import { pageDefinition, PAGES, type PublishRequest } from '../shared/model.js';
+import { GameScan } from './game-scan.js';
 import { ApiError, type WikiPort } from './wiki.js';
 import type { SessionVault } from './vault.js';
 import { runLua } from './lua-runtime.js';
@@ -15,12 +17,20 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
   let notice: string | undefined;
   let rememberPending = false;
   let cachedUsername: string | null = null;
+  let gameScan: GameScan | undefined;
+  let uploadingImages = false;
   let queue: Promise<unknown> = Promise.resolve();
   function locked<T>(operation: () => Promise<T>): Promise<T> {
     const result = queue.then(operation);
     queue = result.catch(() => undefined);
     return result;
   }
+  function closeGameScan() { gameScan?.close(); gameScan = undefined; }
+  function scanFor(id: string) {
+    if (!gameScan || gameScan.id !== id || gameScan.owner !== cachedUsername || gameScan.expired) throw new ApiError('scanexpired', '扫描结果已失效，请重新扫描', 409);
+    return gameScan;
+  }
+  app.addHook('onClose', async () => closeGameScan());
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const origins = new Set([...hosts].map((host) => `http://${host}`));
   app.addHook('onRequest', async (request, reply) => {
@@ -102,6 +112,8 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     schema: { body: { type: 'object', required: ['fields', 'remember', 'continuing'], additionalProperties: false, properties: { fields: { type: 'object', maxProperties: 30, additionalProperties: { anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'boolean' }] } }, remember: { type: 'boolean' }, continuing: { type: 'boolean' } } } },
   }, async (request) => locked(async () => {
     if (!request.body.continuing) {
+      closeGameScan();
+      cachedUsername = null;
       rememberPending = request.body.remember;
       remembered = false;
       notice = undefined;
@@ -113,6 +125,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     return result;
   }));
   app.post('/api/logout', async () => locked(async () => {
+    closeGameScan();
     let remoteFailed = false;
     try { await wiki.logout(); } catch { remoteFailed = true; }
     remembered = false;
@@ -129,5 +142,46 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
   app.post<{ Body: PublishRequest }>('/api/publish', {
     schema: { body: { type: 'object', required: ['id', 'owner', 'expectedRevid', 'expectedPageid', 'starttimestamp', 'text', 'summary'], additionalProperties: false, properties: { id: { enum: PAGES.map((page) => page.id) }, owner: { type: 'string', minLength: 1, maxLength: 255 }, expectedRevid: { type: 'integer', minimum: 1 }, expectedPageid: { type: 'integer', minimum: 1 }, starttimestamp: { type: 'string', format: 'date-time' }, text: { type: 'string', maxLength: 2 * 1024 * 1024 }, summary: { type: 'string', maxLength: 500 } } } },
   }, async (request) => locked(async () => { const saved = await wiki.publish(request.body); await persist(); return saved; }));
+
+  app.post<{ Body: GameScanOptions }>('/api/game-scans', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['descriptions', 'images', 'omitFragments', 'intervalMs'], properties: {
+      descriptions: { type: 'boolean' }, images: { type: 'boolean' }, omitFragments: { type: 'boolean' },
+      intervalMs: { type: 'integer', minimum: GAME_API_INTERVAL.min, maximum: GAME_API_INTERVAL.max },
+    } } },
+  }, async (request) => {
+    if (!cachedUsername) throw new ApiError('gamesession', '请先登录 Wiki', 401);
+    if (uploadingImages) throw new ApiError('scanbusy', '物品图片正在上传', 409);
+    if (gameScan?.state.status === 'scanning' && gameScan.owner === cachedUsername) return gameScan.state;
+    closeGameScan();
+    const scan = new GameScan(cachedUsername, request.body);
+    gameScan = scan;
+    void locked(() => scan.run(wiki));
+    return scan.state;
+  });
+  app.get<{ Params: { id: string } }>('/api/game-scans/:id', async (request) => scanFor(request.params.id).state);
+  app.post<{ Params: { id: string } }>('/api/game-scans/:id/close', async (request) => {
+    scanFor(request.params.id);
+    if (uploadingImages) throw new ApiError('scanbusy', '物品图片正在上传', 409);
+    closeGameScan();
+    return { ok: true };
+  });
+  app.get<{ Params: { id: string; image: string } }>('/api/game-scans/:id/images/:image', async (request, reply) => {
+    if (!/^(0|[1-9][0-9]*)$/.test(request.params.image)) throw new ApiError('scanimage', '图片预览不存在', 404);
+    const image = scanFor(request.params.id).preview(Number(request.params.image));
+    if (!image) throw new ApiError('scanimage', '图片预览不存在', 404);
+    return reply.type(image.mime).send(image.bytes);
+  });
+  app.post<{ Params: { id: string }; Body: { ids: number[] } }>('/api/game-scans/:id/upload', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['ids'], properties: {
+      ids: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
+    } } },
+  }, async (request) => {
+    if (uploadingImages) throw new ApiError('scanbusy', '物品图片正在上传', 409);
+    const scan = scanFor(request.params.id);
+    if (scan.state.status !== 'ready') throw new ApiError('scanselection', '请等扫描结束后再确认图片', 409);
+    uploadingImages = true;
+    try { return await locked(() => scan.upload(wiki, request.body.ids)); }
+    finally { uploadingImages = false; }
+  });
   return app;
 }

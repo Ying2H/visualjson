@@ -1,5 +1,6 @@
 import type { Identity, Json, LoginResult, PageId, PublishRequest, Snapshot } from '../shared/model.js';
 import type { UnlockPreview } from '../shared/unlock.js';
+import type { GameImageUploadResult, GameScanOptions, GameScanState } from '../shared/game-scan.js';
 
 let token = '';
 export class RequestError extends Error {
@@ -19,4 +20,8 @@ export const api = {
   logout: () => request<{ ok: boolean; notice?: string }>('logout', {}),
   publish: (body: PublishRequest) => request<Snapshot>('publish', body),
   unlockPreview: (condition: Json | undefined, signal?: AbortSignal) => request<UnlockPreview>('unlock-preview', { condition }, signal),
+  startGameScan: (options: GameScanOptions) => request<GameScanState>('game-scans', options),
+  gameScan: (id: string, signal?: AbortSignal) => request<GameScanState>(`game-scans/${id}`, undefined, signal),
+  closeGameScan: (id: string) => request<{ ok: boolean }>(`game-scans/${id}/close`, {}),
+  uploadGameImages: (id: string, ids: number[]) => request<GameImageUploadResult[]>(`game-scans/${id}/upload`, { ids }),
 };

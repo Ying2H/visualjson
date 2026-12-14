@@ -1,0 +1,57 @@
+export const GAME_API_INTERVAL = { default: 500, min: 250, max: 10_000 } as const;
+
+export interface GameScanOptions {
+  descriptions: boolean;
+  images: boolean;
+  omitFragments: boolean;
+  intervalMs: number;
+}
+
+export interface GameDescriptionChange {
+  level: number;
+  before?: string;
+  after: string;
+}
+
+export interface GameItemChange {
+  name: string;
+  missing: boolean;
+  descriptions: GameDescriptionChange[];
+}
+
+export interface GameImageReview {
+  id: number;
+  name: string;
+  filename?: string;
+  status: 'new' | 'different' | 'same' | 'locked' | 'unavailable';
+  wikiFiles: { filename: string; preview?: string }[];
+  message?: string;
+}
+
+export interface GameScanResult {
+  wikiRevision: number;
+  scanned: number;
+  omittedFragments: number;
+  changes: GameItemChange[];
+  images: GameImageReview[];
+  descriptionFailures: string[];
+}
+
+export interface GameScanProgress {
+  phase: 'inventory' | 'descriptions' | 'images';
+  completed: number;
+  total: number;
+  step: number;
+  steps: number;
+}
+
+export type GameScanState =
+  | { id: string; status: 'scanning'; progress: GameScanProgress }
+  | { id: string; status: 'ready'; result: GameScanResult }
+  | { id: string; status: 'failed'; message: string };
+
+export interface GameImageUploadResult {
+  id: number;
+  status: 'uploaded' | 'failed';
+  message?: string;
+}

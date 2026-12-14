@@ -2,21 +2,35 @@ import { CookieJar } from 'tough-cookie';
 import { equal, parseJson } from '../shared/json.js';
 import { pageDefinition, SITE, type Identity, type LoginField, type LoginResult, type PageId, type PublishRequest, type Snapshot } from '../shared/model.js';
 import { validateText } from '../shared/schema.js';
+import { ApiError } from './api-error.js';
+import { GameClient, type GameImage, type InventoryItem, type InventoryPage, type RemoteRequestOptions } from './game-api.js';
 
 type ApiData = Record<string, any>;
 type Fetcher = typeof fetch;
 
-export class ApiError extends Error {
-  constructor(public code: string, message: string, public status = 400) { super(message); }
-}
+export { ApiError } from './api-error.js';
 
 const messages: Record<string, string> = {
   editconflict: '线上修订已变化，请重新合并', badtoken: '编辑令牌失效，请重试', assertuserfailed: '登录账号已变化，请重新登录', assertnameduserfailed: '登录已过期，请重新登录', assertbotfailed: '账号权限不足', permissiondenied: '没有编辑权限', protectedpage: '页面受保护', maxlag: 'Wiki 正忙，请稍后重试', ratelimited: '操作频率过高，请稍后重试', readonly: 'Wiki 当前只读', missingtitle: '页面已删除或移动', abusefilter: '编辑被站点过滤器阻止', blocked: '账号被站点封禁', captcha: '站点要求编辑验证码，请保留草稿并在 Wiki 核验',
 };
 
+export interface WikiGameFile {
+  filename: string;
+  sha1: string;
+  preview?: string;
+  local: boolean;
+}
+
+export interface GameUpload {
+  filename: string;
+  image: GameImage;
+  previousSha1?: string;
+  owner: string;
+}
+
 export interface WikiPort {
-  identity(): Promise<Omit<Identity, 'remembered'>>;
-  read(id: PageId): Promise<Snapshot>;
+  identity(options?: RemoteRequestOptions): Promise<Omit<Identity, 'remembered'>>;
+  read(id: PageId, options?: RemoteRequestOptions): Promise<Snapshot>;
   readRevision(id: PageId, revid: number): Promise<Snapshot>;
   login(fields: Record<string, string | boolean>, continuing: boolean): Promise<LoginResult>;
   logout(): Promise<void>;
@@ -24,31 +38,54 @@ export interface WikiPort {
   serialize(): Promise<string>;
   restore(serialized: string): Promise<void>;
   reset(): void;
+  gameInventory(page: number, query: string, options: RemoteRequestOptions): Promise<InventoryPage>;
+  gameImage(item: InventoryItem, options: RemoteRequestOptions): Promise<GameImage | null>;
+  gameFiles(filenames: string[], options: RemoteRequestOptions): Promise<WikiGameFile[]>;
+  uploadGameImage(upload: GameUpload, options: RemoteRequestOptions): Promise<void>;
 }
 
 export class WikiClient implements WikiPort {
   private jar = new CookieJar();
   private allowedLoginFields = new Set(['username', 'password']);
   private loginToken = '';
+  private game = new GameClient((url, init, options) => this.fetchSite(url, init, options));
   constructor(private fetcher: Fetcher = fetch) {}
 
   async serialize() { return JSON.stringify(await this.jar.serialize()); }
   async restore(serialized: string) { this.jar = await CookieJar.deserialize(serialized); }
   reset() { this.jar = new CookieJar(); this.loginToken = ''; }
 
-  private async request(params: Record<string, string>, post = false): Promise<ApiData> {
+  private async fetchSite(url: string, init: RequestInit, options?: RemoteRequestOptions, timeout = 35_000) {
+    const cookie = await this.jar.getCookieString(url);
+    await options?.beforeRequest?.(options.signal);
+    options?.signal?.throwIfAborted();
+    const signal = AbortSignal.timeout(timeout);
+    const response = await this.fetcher(url, {
+      ...init,
+      signal: options?.signal ? AbortSignal.any([options.signal, signal]) : signal,
+      headers: { 'User-Agent': 'VisualJSON/0.1 (local MediaWiki JSON editor)', ...init.headers, ...(cookie ? { Cookie: cookie } : {}) },
+    });
+    for (const setCookie of response.headers.getSetCookie()) await this.jar.setCookie(setCookie, url);
+    return response;
+  }
+
+  private async request(params: Record<string, string>, post: boolean | FormData = false, options?: RemoteRequestOptions): Promise<ApiData> {
     const endpoint = `${SITE}/api.php`;
     const form = new URLSearchParams({ format: 'json', formatversion: '2', errorformat: 'plaintext', ...params });
-    const cookie = await this.jar.getCookieString(endpoint);
+    const multipart = post instanceof FormData;
+    if (multipart) for (const [name, value] of form) post.set(name, value);
     let response: Response;
     try {
-      response = await this.fetcher(post ? endpoint : `${endpoint}?${form}`, {
-        method: post ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(25_000),
-        headers: { 'User-Agent': 'VisualJSON/0.1 (local MediaWiki JSON editor)', ...(cookie ? { Cookie: cookie } : {}), ...(post ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
-        ...(post ? { body: form.toString() } : {}),
-      });
-      for (const setCookie of response.headers.getSetCookie()) await this.jar.setCookie(setCookie, endpoint);
-    } catch { throw new ApiError('transport', '无法连接 Wiki，请检查网络', 502); }
+      response = await this.fetchSite(post ? endpoint : `${endpoint}?${form}`, {
+        method: post ? 'POST' : 'GET', redirect: 'manual',
+        ...(post === true ? { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() } : {}),
+        ...(multipart ? { body: post } : {}),
+      }, options, 25_000);
+    } catch {
+      options?.signal?.throwIfAborted();
+      throw new ApiError('transport', '无法连接 Wiki，请检查网络', 502);
+    }
+    if (response.status === 429 && options) throw new ApiError('ratelimited', messages.ratelimited, 429);
     if (!response.ok) throw new ApiError('transport', `Wiki 返回 HTTP ${response.status}`, 502);
     let data: ApiData;
     try { data = await response.json() as ApiData; } catch { throw new ApiError('transport', 'Wiki 返回了非 JSON 响应', 502); }
@@ -60,17 +97,17 @@ export class WikiClient implements WikiPort {
     return data;
   }
 
-  async identity() {
-    const data = await this.request({ action: 'query', meta: 'userinfo', uiprop: 'rights' });
+  async identity(options?: RemoteRequestOptions) {
+    const data = await this.request({ action: 'query', meta: 'userinfo', uiprop: 'rights' }, false, options);
     const user = data.query?.userinfo;
     return { username: user?.id && !user.anon ? String(user.name) : null, canEdit: Boolean(user?.id && user.rights?.includes('edit')) };
   }
 
-  async read(id: PageId): Promise<Snapshot> { return this.readRevision(id, 0); }
+  async read(id: PageId, options?: RemoteRequestOptions): Promise<Snapshot> { return this.readRevision(id, 0, options); }
 
-  async readRevision(id: PageId, revid: number): Promise<Snapshot> {
+  async readRevision(id: PageId, revid: number, options?: RemoteRequestOptions): Promise<Snapshot> {
     const definition = pageDefinition(id);
-    const data = await this.request({ action: 'query', prop: 'revisions|info', titles: definition.title, rvprop: 'ids|timestamp|content|contentmodel', rvslots: 'main', intestactions: 'edit', curtimestamp: '1', ...(revid ? { rvstartid: String(revid), rvendid: String(revid), rvlimit: '1' } : {}) });
+    const data = await this.request({ action: 'query', prop: 'revisions|info', titles: definition.title, rvprop: 'ids|timestamp|content|contentmodel', rvslots: 'main', intestactions: 'edit', curtimestamp: '1', ...(revid ? { rvstartid: String(revid), rvendid: String(revid), rvlimit: '1' } : {}) }, false, options);
     const page = data.query?.pages?.[0];
     const revision = page?.revisions?.[0];
     const text = revision?.slots?.main?.content;
@@ -79,6 +116,55 @@ export class WikiClient implements WikiPort {
     if (page.title !== definition.title || page.contentmodel !== 'json') throw new ApiError('contentmodel', '页面标题或内容模型已改变', 409);
     parseJson(text);
     return { id, title: definition.title, pageid: page.pageid, revid: revision.revid, timestamp: revision.timestamp, fetchedAt: data.curtimestamp, text, canEdit: page.actions?.edit === true };
+  }
+
+  gameInventory(page: number, query: string, options: RemoteRequestOptions) { return this.game.inventory(page, query, options); }
+  gameImage(item: InventoryItem, options: RemoteRequestOptions) { return this.game.image(item, options); }
+
+  async gameFiles(filenames: string[], options: RemoteRequestOptions): Promise<WikiGameFile[]> {
+    const titles = filenames.map((name) => `File:${name}`).join('|');
+    const data = await this.request({ action: 'query', titles, prop: 'imageinfo', iiprop: 'sha1|url', iiurlwidth: '160' }, false, options);
+    if (!Array.isArray(data.query?.pages)) throw new ApiError('wikiimage', '无法核对 Wiki 图片', 502);
+    return data.query.pages.flatMap((page: ApiData) => {
+      if (!page.imagerepository) return [];
+      const info = page.imageinfo?.[0];
+      if (page.ns !== 6 || typeof page.title !== 'string' || !/^[a-f0-9]{40}$/i.test(info?.sha1)) throw new ApiError('wikiimage', '无法读取同名 Wiki 文件的校验值', 502);
+      const imageUrl = URL.parse(info.thumburl ?? info.url ?? '', SITE);
+      const preview = imageUrl?.origin === SITE && info.url ? imageUrl.href : undefined;
+      return [{ filename: page.title.slice(page.title.indexOf(':') + 1), sha1: info.sha1.toLowerCase(), preview, local: page.imagerepository === 'local' }];
+    });
+  }
+
+  async uploadGameImage({ filename, image, previousSha1, owner }: GameUpload, options: RemoteRequestOptions) {
+    const check = async () => (await this.gameFiles([filename], options))[0];
+    const assertTarget = (file: WikiGameFile | undefined) => {
+      if (file?.sha1 !== previousSha1 || (file && !file.local)) throw new ApiError('imageconflict', 'Wiki 同名图片已变化，请重新扫描', 409);
+    };
+    const current = await check();
+    if (current?.local && current.sha1 === image.sha1) return;
+    assertTarget(current);
+    const auth = { assert: 'user', assertuser: owner };
+    const { query } = await this.request({ action: 'query', meta: 'tokens', type: 'csrf', ...auth }, false, options);
+    const token = query?.tokens?.csrftoken;
+    if (typeof token !== 'string' || token === '+\\') throw new ApiError('assertuserfailed', 'Wiki 登录已过期，请重新登录', 401);
+    const fields = { action: 'upload', filename, token, ...auth, comment: 'VisualJSON：同步游戏物品图片', watchlist: 'nochange', maxlag: '5' };
+    const file = new FormData();
+    file.set('file', new Blob([new Uint8Array(image.bytes)], { type: image.mime }), filename);
+    try {
+      let { upload } = await this.request(fields, file, options);
+      if (upload?.result === 'Warning' && previousSha1 && typeof upload.filekey === 'string'
+        && Object.keys(upload.warnings ?? {}).join() === 'exists') {
+        assertTarget(await check());
+        ({ upload } = await this.request({ ...fields, filekey: upload.filekey, ignorewarnings: '1' }, true, options));
+      }
+      if (upload?.result === 'Warning' && (await check())?.sha1 === image.sha1) return;
+      if (upload?.result !== 'Success') throw new ApiError('uploadwarning', 'Wiki 拒绝上传或报告了文件警告，请在 Wiki 中核对');
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'transport') throw error;
+      try { if ((await check())?.sha1 === image.sha1) return; } catch { /* The write may have reached the Wiki. */ }
+      throw new ApiError('uploaduncertain', '上传结果待确认，请重新扫描后核对', 409);
+    }
+    if ((await check())?.sha1 !== image.sha1) throw new ApiError('uploaduncertain', 'Wiki 文件校验结果已变化，请重新扫描', 409);
   }
 
   async login(fields: Record<string, string | boolean>, continuing: boolean): Promise<LoginResult> {

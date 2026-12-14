@@ -8,6 +8,7 @@ import { isObject, PAGES, SITE, type Draft, type Identity, type Json, type JsonO
 import { validateText, validationErrors } from '../shared/schema.js';
 import { fishingEntries, type FishingSection } from '../shared/fishing.js';
 import { EntryEditor } from './components/Editors.js';
+import { GameScanDialog, GameScanSettings, readGameInterval } from './components/GameScanDialog.js';
 import { Modal } from './components/Modal.js';
 
 const SourceEditor = lazy(() => import('./components/SourceEditor.js'));
@@ -77,7 +78,8 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [modal, setModal] = useState<'login' | 'operation' | 'logout' | 'review' | 'selectPublish' | 'results' | 'restore' | 'transfer' | 'import' | 'discard' | null>(null);
+  const [modal, setModal] = useState<'login' | 'operation' | 'logout' | 'review' | 'selectPublish' | 'results' | 'restore' | 'transfer' | 'import' | 'discard' | 'scan' | 'settings' | null>(null);
+  const [gameInterval, setGameInterval] = useState(readGameInterval);
   const [operation, setOperation] = useState<Operation>('add');
   const [newName, setNewName] = useState('');
   const [review, setReview] = useState<Review | null>(null);
@@ -246,6 +248,13 @@ export default function App() {
     if (!chosen || !current || parsed.syntax) return;
     try { changeText(active, editText(current.text, [...chosen.path, ...path], value)); } catch (error) { setNotice(message(error)); }
   }
+  function applyGameChanges(expected: string, text: string, name: string) {
+    const items = documentsRef.current.items;
+    if (!items || items.stale || items.text !== expected || owner.current !== identity.username) throw new Error('物品草稿或账号已变化，请重新核对');
+    changeText('items', text);
+    setActive('items'); setMode('form'); setSearch('');
+    setSelected((old) => ({ ...old, items: name }));
+  }
   function startOperation(next: Operation) {
     setOperation(next); setNewName(next === 'copy' ? `${chosen?.name ?? ''}（副本）` : next === 'rename' ? chosen?.name ?? '' : ''); setNotice(''); setModal('operation');
   }
@@ -384,7 +393,7 @@ export default function App() {
   }
 
   return <div className="app-shell">
-    <header className="app-header"><div className="brand">VisualJSON<span>Wymbot</span>{identity.demo && <small className="demo-tag">离线演示</small>}</div><div className="header-actions"><button className="quiet account-button" onClick={() => setModal(identity.username ? 'logout' : 'login')}>{identity.username ?? '登录'}</button><button className="primary" disabled={busy || loading || !dirtyPages.length} onClick={() => {
+    <header className="app-header"><div className="brand">VisualJSON<span>Wymbot</span>{identity.demo && <small className="demo-tag">离线演示</small>}</div><div className="header-actions"><button className="quiet" disabled={busy} onClick={() => setModal('settings')}>设置</button><button className="quiet account-button" onClick={() => setModal(identity.username ? 'logout' : 'login')}>{identity.username ?? '登录'}</button><button disabled={busy || loading} onClick={() => setModal('scan')}>扫描</button><button className="primary" disabled={busy || loading || !dirtyPages.length} onClick={() => {
       if (!identity.username) { setModal('login'); return; }
       if (dirtyPages.length > 1) { setPublishSelection(dirtyPages.includes(active) ? [active] : [dirtyPages[0]]); setModal('selectPublish'); } else beginPublish(dirtyPages);
     }}>{busy ? '处理中…' : '发布'}</button></div></header>
@@ -407,6 +416,11 @@ export default function App() {
       </section>
     </main>
     <datalist id="item-names">{itemNames.map((name) => <option key={name} value={name} />)}</datalist>
+    {modal === 'scan' && <GameScanDialog username={identity.username} interval={gameInterval} itemText={documents.items?.text} itemStale={documents.items?.stale}
+      onApply={applyGameChanges} onClose={() => setModal(null)} onLogin={() => setModal('login')} />}
+    {modal === 'settings' && <GameScanSettings interval={gameInterval} onClose={() => setModal(null)} onSave={(value, persisted) => {
+      setGameInterval(value); setModal(null); setNotice(persisted ? `已保存 API 访问间隔 ${value} 毫秒` : '本地设置存储不可用，间隔仅应用于当前页面');
+    }} />}
     <input ref={fileInput} type="file" accept=".json" hidden onChange={(event) => {
       const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
       if (file.size > 16 * 1024 * 1024) { setNotice('草稿超过 16 MiB'); return; }

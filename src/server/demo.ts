@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { JsonObject, PageId, PublishRequest, Snapshot } from '../shared/model.js';
 import { PAGES } from '../shared/model.js';
 import { validateText } from '../shared/schema.js';
-import { ApiError, type WikiPort } from './wiki.js';
+import { ApiError, type GameUpload, type WikiGameFile, type WikiPort } from './wiki.js';
+import { lockedGameImageSha1, type GameImage, type InventoryItem, type RemoteRequestOptions } from './game-api.js';
 import type { SessionVault } from './vault.js';
 
 export const samples: Record<PageId, JsonObject> = {
@@ -21,16 +23,31 @@ export const samples: Record<PageId, JsonObject> = {
   } },
 };
 
+const inventory: InventoryItem[] = [
+  { id: 'water', name: '淡水', collection: 150, descriptions: [{ level: 100, text: '可以饮用的清水。' }], image: '' },
+  { id: 'mineral', name: '星光矿石', collection: 330, descriptions: [{ level: 100, text: '矿石表面闪着星光。' }], image: '' },
+  { id: 'fragment', name: '01234碎片', collection: 100, descriptions: [{ level: 100, text: '一片碎片。' }], image: '' },
+  { id: 'avatar', name: '开盒机', collection: 100, descriptions: [], image: '' },
+  { id: 'locked', name: '暗色种子', collection: 10, descriptions: [], image: '' },
+];
+const demoImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2S0AAAAASUVORK5CYII=', 'base64');
+
+async function waitForDemoRequest(options?: RemoteRequestOptions) {
+  await options?.beforeRequest?.(options.signal);
+  options?.signal?.throwIfAborted();
+}
+
 export class DemoWiki implements WikiPort {
   username: string | null = null;
   pages: Record<PageId, Snapshot>;
   private history = new Map<number, Snapshot>();
+  private files: WikiGameFile[] = [{ filename: '淡水.png', sha1: '0'.repeat(40), local: true }];
   constructor() {
     this.pages = Object.fromEntries(PAGES.map((page, index) => [page.id, { id: page.id, title: page.title, pageid: index + 1, revid: 100 + index, timestamp: '2026-11-11T00:00:00Z', fetchedAt: '2026-11-11T00:00:00Z', text: JSON.stringify(samples[page.id], null, 2), canEdit: true }])) as unknown as Record<PageId, Snapshot>;
     Object.values(this.pages).forEach((page) => this.history.set(page.revid, structuredClone(page)));
   }
-  async identity() { return { username: this.username, canEdit: Boolean(this.username) }; }
-  async read(id: PageId) { return structuredClone(this.pages[id]); }
+  async identity(options?: RemoteRequestOptions) { await waitForDemoRequest(options); return { username: this.username, canEdit: Boolean(this.username) }; }
+  async read(id: PageId, options?: RemoteRequestOptions) { await waitForDemoRequest(options); return structuredClone(this.pages[id]); }
   async readRevision(id: PageId, revid: number) {
     const current = this.pages[id];
     const page = current.revid === revid ? current : this.history.get(revid);
@@ -48,6 +65,29 @@ export class DemoWiki implements WikiPort {
     this.pages[input.id] = { ...page, text: input.text, revid, timestamp: new Date().toISOString(), fetchedAt: new Date().toISOString() };
     this.history.set(page.revid, structuredClone(page));
     return this.read(input.id);
+  }
+  async gameInventory(page: number, query: string, options: RemoteRequestOptions) {
+    await waitForDemoRequest(options);
+    const matches = inventory.filter((item) => item.name.includes(query));
+    const pageSize = 3;
+    return { items: structuredClone(matches.slice((page - 1) * pageSize, page * pageSize)), pageSize, total: matches.length };
+  }
+  async gameImage(item: InventoryItem, options: RemoteRequestOptions): Promise<GameImage> {
+    await waitForDemoRequest(options);
+    const sha1 = item.id === 'locked' ? lockedGameImageSha1 : createHash('sha1').update(demoImage).digest('hex');
+    return { bytes: demoImage, mime: 'image/png', sha1 };
+  }
+  async gameFiles(filenames: string[], options: RemoteRequestOptions) {
+    await waitForDemoRequest(options);
+    return this.files.filter((file) => filenames.includes(file.filename));
+  }
+  async uploadGameImage(upload: GameUpload, options: RemoteRequestOptions) {
+    await waitForDemoRequest(options);
+    if (upload.owner !== this.username) throw new ApiError('assertuserfailed', '演示账号不匹配', 401);
+    const previous = this.files.find((file) => file.filename === upload.filename);
+    if (previous?.sha1 !== upload.previousSha1) throw new ApiError('imageconflict', '演示图片已变化', 409);
+    this.files = this.files.filter((file) => file.filename !== upload.filename);
+    this.files.push({ filename: upload.filename, sha1: upload.image.sha1, local: true });
   }
   async serialize() { return JSON.stringify({ username: this.username }); }
   async restore(text: string) { this.username = JSON.parse(text).username; }
