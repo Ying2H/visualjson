@@ -49,6 +49,22 @@ describe('game scan', () => {
     } finally { scan.close(); }
   });
 
+  it('recognizes a Wiki image whose filename starts with a lowercase letter', async () => {
+    const wiki = new DemoWiki(); wiki.username = 'Scanner';
+    const item = { id: 'warp', name: 'warp', collection: 100, descriptions: [], image: '' };
+    const { sha1 } = await wiki.gameImage(item, {});
+    const existing = { filename: 'warp.png', sha1, local: true };
+    vi.spyOn(wiki, 'gameInventory').mockResolvedValue({ items: [item], pageSize: 1, total: 1 });
+    vi.spyOn(wiki, 'gameFiles').mockImplementation(async (filenames) => filenames.includes(existing.filename) ? [existing] : []);
+    const scan = new GameScan('Scanner', { ...settings, images: true });
+    try {
+      await scan.run(wiki);
+      expect(scan.state).toMatchObject({ status: 'ready', result: { images: [
+        { name: 'warp', filename: 'warp.png', status: 'same', wikiFiles: [{ filename: 'warp.png' }] },
+      ] } });
+    } finally { scan.close(); }
+  });
+
   it('keeps optional reads within the configured concurrency and shares the request interval', async () => {
     const wiki = new DemoWiki(); wiki.username = 'Scanner';
     const inventory = wiki.gameInventory.bind(wiki);

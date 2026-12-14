@@ -22,7 +22,7 @@ function stopOnSessionError(error: unknown, signal: AbortSignal) {
 function fileStem(name: string) {
   const stem = name.replaceAll('_', ' ').trim().replace(/ +/g, ' ');
   if (!stem || /^[. ]|[. ]$|[#:<>\[\]|{}\/\\\u0000-\u001f\u007f]/u.test(stem) || Buffer.byteLength(stem) > 240) return null;
-  return stem[0].toUpperCase() + stem.slice(1);
+  return stem;
 }
 
 function compareDescriptions(root: JsonObject, item: InventoryItem): GameDescriptionChange[] {
