@@ -18,9 +18,26 @@ describe('game scan', () => {
       await scan.run(wiki);
       expect(inventory.mock.calls.map(([page, query]) => [page, query])).toEqual([[1, ''], [2, '']]);
       expect(images).not.toHaveBeenCalled();
-      expect(scan.state).toMatchObject({ status: 'ready', result: { scanned: 5, omittedFragments: 1, images: [], changes: [
+      expect(scan.state).toMatchObject({ status: 'ready', result: { pagesScanned: 2, totalPages: 2, scanned: 5, omittedFragments: 1, images: [], changes: [
         { name: '星光矿石', missing: true, descriptions: [] }, { name: '开盒机', missing: true }, { name: '暗色种子', missing: true },
       ] } });
+    } finally { scan.close(); }
+  });
+
+  it.each([
+    { pageLimit: 1, pages: [1], scanned: 3, names: ['淡水', '星光矿石'], imageNames: ['淡水', '星光矿石'] },
+    { pageLimit: 9, pages: [1, 2], scanned: 5, names: ['淡水', '星光矿石', '开盒机', '暗色种子'], imageNames: ['淡水', '星光矿石', '暗色种子'] },
+  ])('scans up to $pageLimit inventory pages and limits details and images to those items', async ({ pageLimit, pages, scanned, names, imageNames }) => {
+    const wiki = new DemoWiki(); wiki.username = 'Scanner';
+    const inventory = vi.spyOn(wiki, 'gameInventory');
+    const scan = new GameScan('Scanner', { ...settings, pageLimit, descriptions: true, images: true });
+    try {
+      await scan.run(wiki);
+      expect(inventory.mock.calls.filter(([, query]) => !query).map(([page]) => page)).toEqual(pages);
+      expect(inventory.mock.calls.slice(pages.length).map(([, query]) => query)).toEqual(names);
+      expect(scan.state).toMatchObject({ status: 'ready', result: {
+        pagesScanned: pages.length, totalPages: 2, scanned, images: imageNames.map((name) => ({ name })),
+      } });
     } finally { scan.close(); }
   });
 

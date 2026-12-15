@@ -148,6 +148,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
       descriptions: { type: 'boolean' }, images: { type: 'boolean' }, omitFragments: { type: 'boolean' },
       intervalMs: { type: 'integer', minimum: GAME_API_INTERVAL.min, maximum: GAME_API_INTERVAL.max },
       concurrency: { type: 'integer', minimum: GAME_SCAN_CONCURRENCY.min, maximum: GAME_SCAN_CONCURRENCY.max, default: GAME_SCAN_CONCURRENCY.default },
+      pageLimit: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     } } },
   }, async (request) => {
     if (!cachedUsername) throw new ApiError('gamesession', '请先登录 Wiki', 401);
@@ -172,6 +173,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     if (!image) throw new ApiError('scanimage', '图片预览不存在', 404);
     return reply.type(image.mime).send(image.bytes);
   });
+  app.get<{ Params: { id: string } }>('/api/game-scans/:id/upload-progress', async (request) => ({ progress: scanFor(request.params.id).uploadProgress }));
   app.post<{ Params: { id: string }; Body: { ids: number[] } }>('/api/game-scans/:id/upload', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['ids'], properties: {
       ids: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },

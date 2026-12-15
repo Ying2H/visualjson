@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { GameDescriptionChange, GameImageReview, GameImageUploadResult, GameItemChange, GameScanOptions, GameScanProgress, GameScanState } from '../shared/game-scan.js';
+import type { GameDescriptionChange, GameImageReview, GameImageUploadProgress, GameImageUploadResult, GameItemChange, GameScanOptions, GameScanProgress, GameScanState } from '../shared/game-scan.js';
 import { valueAt } from '../shared/json.js';
 import { type JsonObject } from '../shared/model.js';
 import { validateText } from '../shared/schema.js';
@@ -40,6 +40,7 @@ export class GameScan {
   readonly controller = new AbortController();
   state: GameScanState;
   private readonly uploads = new Map<number, GameUpload>();
+  private activeUpload: GameImageUploadProgress | null = null;
   private bytes = 0;
   private lastRequest = -Infinity;
   private expires = Infinity;
@@ -53,6 +54,7 @@ export class GameScan {
   }
 
   get expired() { return Date.now() >= this.expires; }
+  get uploadProgress() { return this.activeUpload; }
 
   close() {
     this.controller.abort();
@@ -152,7 +154,8 @@ export class GameScan {
       const root = validateText('items', wikiPage.text);
       const first = await wiki.gameInventory(1, '', this.request);
       const all = [...first.items];
-      const pages = Math.max(1, Math.ceil(first.total / first.pageSize));
+      const totalPages = Math.max(1, Math.ceil(first.total / first.pageSize));
+      const pages = Math.min(this.options.pageLimit ?? totalPages, totalPages);
       this.report('inventory', 1, pages);
       for (let page = 2; page <= pages; page++) {
         this.controller.signal.throwIfAborted();
@@ -161,7 +164,8 @@ export class GameScan {
         all.push(...result.items);
         this.report('inventory', page, pages);
       }
-      if (all.length !== first.total || new Set(all.map((item) => item.id)).size !== all.length) throw new ApiError('inventorychanged', '背包分页缺项或重复，请重新扫描', 409);
+      const expectedItems = Math.min(first.total, pages * first.pageSize);
+      if (all.length !== expectedItems || new Set(all.map((item) => item.id)).size !== all.length) throw new ApiError('inventorychanged', '背包分页缺项或重复，请重新扫描', 409);
       const items = this.options.omitFragments ? all.filter((item) => !/^[0-9]{5}碎片$/.test(item.name)) : all;
       if (new Set(items.map((item) => item.name)).size !== items.length) throw new ApiError('inventorychanged', '背包含有无法按名称区分的同名物品');
       const changes: GameItemChange[] = items.map(({ name }) => ({ name, missing: valueAt(root, ['records', name]) === undefined, descriptions: [] }));
@@ -186,7 +190,7 @@ export class GameScan {
       }
       this.controller.signal.throwIfAborted();
       this.state = { id: this.id, status: 'ready', result: {
-        wikiRevision: wikiPage.revid, scanned: all.length, omittedFragments: all.length - items.length,
+        wikiRevision: wikiPage.revid, pagesScanned: pages, totalPages, scanned: all.length, omittedFragments: all.length - items.length,
         changes: changes.filter((entry) => entry.missing || entry.descriptions.length), images, descriptionFailures,
       } };
     } catch (error) {
@@ -205,11 +209,13 @@ export class GameScan {
     }
     clearTimeout(this.expiryTimer);
     this.expires = Infinity;
+    this.activeUpload = { completed: 0, total: ids.length };
     try {
       if ((await wiki.identity(this.request)).username !== this.owner) throw new ApiError('gamesession', '请先登录对应的 Wiki 账号', 401);
       const results: GameImageUploadResult[] = [];
       for (const id of ids) {
         const upload = this.uploads.get(id)!;
+        this.activeUpload = { completed: results.length, total: ids.length, filename: upload.filename };
         try {
           await wiki.uploadGameImage(upload, this.request);
           results.push({ id, status: 'uploaded' });
@@ -222,6 +228,9 @@ export class GameScan {
         }
       }
       return results;
-    } finally { this.scheduleExpiry(); }
+    } finally {
+      this.activeUpload = null;
+      this.scheduleExpiry();
+    }
   }
 }

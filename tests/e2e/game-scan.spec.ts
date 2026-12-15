@@ -22,6 +22,7 @@ test('persists scan settings and keeps compact bulk text and image selections in
   await page.getByRole('dialog').getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('button', { name: '扫描', exact: true }).click();
   const range = page.getByRole('dialog', { name: '扫描范围' });
+  await expect(range.getByRole('spinbutton', { name: '扫描页数' })).toHaveValue('');
   await expect(range.getByRole('checkbox', { name: '背包扫描' })).toBeChecked();
   await expect(range.getByRole('checkbox', { name: '背包扫描' })).toBeDisabled();
   await expect(range.getByRole('checkbox', { name: '省略碎片' })).toBeChecked();
@@ -78,8 +79,21 @@ test('persists scan settings and keeps compact bulk text and image selections in
   await result.getByRole('button', { name: '文本 · 2' }).click();
   await expect(result.getByRole('button', { name: /应用到本地草稿（2）/ })).toBeEnabled();
   await result.getByRole('button', { name: '图片 · 1' }).click();
-  await result.getByRole('button', { name: /上传选中图片（1）/ }).click();
+  let releaseUpload!: () => void;
+  const paused = new Promise<void>((resolve) => { releaseUpload = resolve; });
+  await page.route('**/api/game-scans/*/upload', async (route) => {
+    await paused;
+    await route.continue();
+  }, { times: 1 });
+  const uploadProgress = result.getByRole('progressbar', { name: '图片上传进度' });
+  try {
+    await result.getByRole('button', { name: /上传选中图片（1）/ }).click();
+    await expect(uploadProgress).toHaveAttribute('value', '0');
+    await expect(uploadProgress).toHaveAttribute('max', '1');
+    await expect(result.getByRole('button', { name: '完成' })).toBeDisabled();
+  } finally { releaseUpload(); }
   await expect(mineral.getByText('已上传')).toBeVisible();
+  await expect(uploadProgress).toHaveCount(0);
   await result.getByRole('button', { name: '文本 · 2' }).click();
   await result.getByRole('button', { name: /应用到本地草稿（2）/ }).click();
   await expect(result.getByText(/已应用到物品信息草稿/)).toBeVisible();
@@ -93,4 +107,18 @@ test('persists scan settings and keeps compact bulk text and image selections in
   await expect(page.getByText(/已发布 · 修订/)).toBeVisible();
   const after = await page.request.get('/api/pages/items');
   expect(JSON.parse((await after.json()).text).records).toMatchObject({ 星光矿石: { '100': '矿石表面闪着星光。' }, 淡水: { '100': '清澈的水', '10000': '' } });
+});
+
+test('restricts the inventory scan to the first requested page', async ({ page, request }) => {
+  const session = await request.get('/api/session');
+  const headers = { 'x-visualjson-token': (await session.json()).csrfToken };
+  await request.post('/api/login', { headers, data: { fields: { username: 'PageScan' }, remember: false, continuing: false } });
+  await page.goto('/');
+  await page.getByRole('button', { name: '扫描', exact: true }).click();
+  const range = page.getByRole('dialog', { name: '扫描范围' });
+  await range.getByRole('spinbutton', { name: '扫描页数' }).fill('1');
+  await range.getByRole('button', { name: '开始扫描' }).click();
+  const result = page.getByRole('dialog', { name: '确认扫描结果' });
+  await expect(result.getByText(/已扫描 3 件物品，省略 1 件碎片。背包 1\/2 页/)).toBeVisible();
+  await expect(result.getByRole('checkbox', { name: '暗色种子' })).toHaveCount(0);
 });

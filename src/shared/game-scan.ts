@@ -7,6 +7,7 @@ export interface GameApiSettings {
 }
 
 export interface GameScanOptions extends GameApiSettings {
+  pageLimit?: number;
   descriptions: boolean;
   images: boolean;
   omitFragments: boolean;
@@ -35,6 +36,8 @@ export interface GameImageReview {
 
 export interface GameScanResult {
   wikiRevision: number;
+  pagesScanned: number;
+  totalPages: number;
   scanned: number;
   omittedFragments: number;
   changes: GameItemChange[];
@@ -54,6 +57,12 @@ export type GameScanState =
   | { id: string; status: 'scanning'; progress: GameScanProgress }
   | { id: string; status: 'ready'; result: GameScanResult }
   | { id: string; status: 'failed'; message: string };
+
+export interface GameImageUploadProgress {
+  completed: number;
+  total: number;
+  filename?: string;
+}
 
 export interface GameImageUploadResult {
   id: number;

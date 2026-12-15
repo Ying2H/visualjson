@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createApp } from '../src/server/app.js';
 import { ApiError } from '../src/server/wiki.js';
@@ -101,12 +101,14 @@ describe('local server boundaries', () => {
   it('limits scans to a logged-in session, enforces the scan settings and invalidates a canceled scan', async () => {
     const { app, headers } = await setup();
     const payload = { descriptions: true, images: true, omitFragments: true, intervalMs: 100 };
-    const start = (options: typeof payload & { concurrency?: number } = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
+    const start = (options: typeof payload & { concurrency?: number; pageLimit?: number } = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
     expect((await start()).statusCode).toBe(401);
     await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'Scanner' }, remember: false, continuing: false } });
     expect((await start({ ...payload, intervalMs: 99 })).statusCode).toBe(400);
     expect((await start({ ...payload, concurrency: 0 })).statusCode).toBe(400);
     expect((await start({ ...payload, concurrency: 7 })).statusCode).toBe(400);
+    expect((await start({ ...payload, pageLimit: 0 })).statusCode).toBe(400);
+    expect((await start({ ...payload, pageLimit: 1.5 })).statusCode).toBe(400);
     const started = await start();
     expect(started.json()).toMatchObject({ status: 'scanning', progress: { phase: 'inventory', steps: 3 } });
     const url = `/api/game-scans/${started.json().id}`;
@@ -116,5 +118,34 @@ describe('local server boundaries', () => {
     const stopped = await app.inject({ method: 'POST', url: `${url}/close`, headers, payload: {} });
     expect(stopped.statusCode).toBe(200);
     expect((await app.inject({ url, headers })).statusCode).toBe(409);
+  });
+
+  it('reports progress through the second image and clears it when the upload finishes', async () => {
+    const { app, headers, wiki } = await setup();
+    await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'Scanner' }, remember: false, continuing: false } });
+    const started = await app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: {
+      pageLimit: 1, descriptions: false, images: true, omitFragments: true, intervalMs: 100,
+    } });
+    const url = `/api/game-scans/${started.json().id}`;
+    await vi.waitFor(async () => {
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ status: 'ready', result: { pagesScanned: 1, totalPages: 2 } });
+    }, { timeout: 3000 });
+
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    const uploadImage = wiki.uploadGameImage.bind(wiki);
+    vi.spyOn(wiki, 'uploadGameImage').mockImplementation(async (upload, options) => {
+      if (upload.filename === '星光矿石.png') await paused;
+      await uploadImage(upload, options);
+    });
+    const uploading = app.inject({ method: 'POST', url: `${url}/upload`, headers, payload: { ids: [0, 1] } }).then((response) => response);
+    try {
+      await vi.waitFor(async () => {
+        const progress = await app.inject({ url: `${url}/upload-progress`, headers });
+        expect(progress.json()).toEqual({ progress: { completed: 1, total: 2, filename: '星光矿石.png' } });
+      });
+    } finally { release(); await uploading; }
+    expect((await uploading).json()).toEqual([{ id: 0, status: 'uploaded' }, { id: 1, status: 'uploaded' }]);
+    expect((await app.inject({ url: `${url}/upload-progress`, headers })).json()).toEqual({ progress: null });
   });
 });

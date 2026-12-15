@@ -178,6 +178,9 @@ details[open] > summary { margin-bottom: 16px; }
 .scan-image-preview img { width: 112px; height: 92px; padding: 4px; object-fit: contain; border: 1px solid var(--border); border-radius: 5px; }
 .scan-checked-images { margin: 8px 0; padding-left: 18px; line-height: 1.7; overflow-wrap: anywhere; }
 .scan-actions { position: sticky; bottom: 0; background: #fff; padding-bottom: 8px; border-top: 1px solid var(--border); }
+.scan-actions .dialog-actions { padding-top: 8px; }
+.scan-upload-progress { padding-top: 8px; }
+.scan-upload-progress p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .review-content { display: flex; flex-direction: column; gap: 20px; }
 .conflict h3 { font-size: 12px; overflow-wrap: anywhere; }
 .conflict-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }

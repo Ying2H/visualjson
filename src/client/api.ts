@@ -1,6 +1,6 @@
 import type { Identity, Json, LoginResult, PageId, PublishRequest, Snapshot } from '../shared/model.js';
 import type { UnlockPreview } from '../shared/unlock.js';
-import type { GameImageUploadResult, GameScanOptions, GameScanState } from '../shared/game-scan.js';
+import type { GameImageUploadProgress, GameImageUploadResult, GameScanOptions, GameScanState } from '../shared/game-scan.js';
 
 let token = '';
 export class RequestError extends Error {
@@ -23,5 +23,6 @@ export const api = {
   startGameScan: (options: GameScanOptions) => request<GameScanState>('game-scans', options),
   gameScan: (id: string, signal?: AbortSignal) => request<GameScanState>(`game-scans/${id}`, undefined, signal),
   closeGameScan: (id: string) => request<{ ok: boolean }>(`game-scans/${id}/close`, {}),
+  gameImageUploadProgress: (id: string, signal?: AbortSignal) => request<{ progress: GameImageUploadProgress | null }>(`game-scans/${id}/upload-progress`, undefined, signal),
   uploadGameImages: (id: string, ids: number[]) => request<GameImageUploadResult[]>(`game-scans/${id}/upload`, { ids }),
 };

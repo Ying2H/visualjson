@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import type { GameImageReview, GameImageUploadResult, GameScanResult } from '../../shared/game-scan.js';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { GameImageReview, GameImageUploadProgress, GameImageUploadResult, GameScanResult } from '../../shared/game-scan.js';
 import { api } from '../api.js';
 import { applyGameDraft, planGameDraft, selectGameDraftEdits, type GameDraftEdit, type GameDraftEditKind } from '../game-draft.js';
 import { Modal } from './Modal.js';
@@ -73,7 +73,8 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
   const [imageOutcomes, setImageOutcomes] = useState<Record<number, GameImageUploadResult>>({});
   const [error, setError] = useState('');
   const [applied, setApplied] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<GameImageUploadProgress | null>(null);
+  const uploading = uploadProgress !== null;
 
   const plan = useMemo<{ edits: GameDraftEdit[]; unavailable: string[]; problem?: string }>(() => {
     if (!result.changes.length) return { edits: [], unavailable: [] };
@@ -90,6 +91,21 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
   const uploadable = result.images.filter((image) => (image.status === 'new' || image.status === 'different') && !isUploaded(image));
   const checkedImages = uploadable.filter((image) => imageChoices.has(image.id));
 
+  useEffect(() => {
+    if (!uploading) return;
+    const controller = new AbortController();
+    let timer: number;
+    const poll = async () => {
+      try {
+        const { progress } = await api.gameImageUploadProgress(scanId, controller.signal);
+        if (progress && !controller.signal.aborted) setUploadProgress((current) => current && progress);
+      } catch { /* The upload request still reports the final outcome. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => { void poll(); }, 250);
+    };
+    void poll();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [scanId, uploading]);
+
   function selectImages(targets: GameImageReview[], select: boolean) {
     setImageChoices((old) => {
       const next = new Set(old);
@@ -100,12 +116,12 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
 
   async function upload() {
     if (!checkedImages.length) return;
-    setUploading(true); setError('');
+    setUploadProgress({ completed: 0, total: checkedImages.length }); setError('');
     try {
       const outcomes = await api.uploadGameImages(scanId, checkedImages.map((image) => image.id));
       setImageOutcomes((old) => ({ ...old, ...Object.fromEntries(outcomes.map((outcome) => [outcome.id, outcome])) }));
     } catch (error) { setError(error instanceof Error ? error.message : '上传失败'); }
-    finally { setUploading(false); }
+    finally { setUploadProgress(null); }
   }
 
   function apply() {
@@ -118,7 +134,7 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
 
   const otherImages = result.images.filter((image) => image.status === 'same' || image.status === 'locked' || image.status === 'unavailable');
   return <Modal title="确认扫描结果" wide onClose={() => { if (!uploading) onClose(); }}>
-    <p className="muted scan-result-count">已扫描 {result.scanned} 件物品，省略 {result.omittedFragments} 件碎片。Wiki 物品表修订 {result.wikiRevision}。</p>
+    <p className="muted scan-result-count">已扫描 {result.scanned} 件物品，省略 {result.omittedFragments} 件碎片。背包 {result.pagesScanned}/{result.totalPages} 页。Wiki 物品表修订 {result.wikiRevision}。</p>
     {result.images.length > 0 && <div className="segmented scan-result-tabs" role="group" aria-label="选择结果类别">
       <button aria-pressed={panel === 'text'} className={panel === 'text' ? 'active' : ''} onClick={() => { setPanel('text'); setError(''); }}>文本{selected.length > 0 && ` · ${selected.length}`}</button>
       <button aria-pressed={panel === 'images'} className={panel === 'images' ? 'active' : ''} onClick={() => { setPanel('images'); setError(''); }}>图片{checkedImages.length > 0 && ` · ${checkedImages.length}`}</button>
@@ -166,10 +182,16 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
       </details>}
     </section>}
     {error && <p role="alert" className="error">{error}</p>}
-    <footer className="dialog-actions scan-actions">
-      <button disabled={uploading} onClick={onClose}>完成</button>
-      {panel === 'text' && edits.length > 0 && <button className="primary" disabled={!selected.length || uploading} onClick={apply}>应用到本地草稿（{selected.length}）</button>}
-      {panel === 'images' && uploadable.length > 0 && <button className="primary" disabled={uploading || !checkedImages.length} onClick={() => { void upload(); }}>{uploading ? '正在上传…' : `上传选中图片（${checkedImages.length}）`}</button>}
+    <footer className="scan-actions">
+      {uploadProgress && <div className="scan-upload-progress">
+        <p role="status">图片上传 · 已处理 {uploadProgress.completed}/{uploadProgress.total} 张{uploadProgress.filename && ` · ${uploadProgress.filename}`}</p>
+        <progress className="scan-progress" aria-label="图片上传进度" value={uploadProgress.completed} max={uploadProgress.total} />
+      </div>}
+      <div className="dialog-actions">
+        <button disabled={uploading} onClick={onClose}>完成</button>
+        {panel === 'text' && edits.length > 0 && <button className="primary" disabled={!selected.length || uploading} onClick={apply}>应用到本地草稿（{selected.length}）</button>}
+        {panel === 'images' && uploadable.length > 0 && <button className="primary" disabled={uploading || !checkedImages.length} onClick={() => { void upload(); }}>{uploading ? '正在上传…' : `上传选中图片（${checkedImages.length}）`}</button>}
+      </div>
     </footer>
   </Modal>;
 }

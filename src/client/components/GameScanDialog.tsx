@@ -55,6 +55,7 @@ interface ScanProps {
 }
 
 export function GameScanDialog({ username, settings, itemText, itemStale, onApply, onLogin, onClose }: ScanProps) {
+  const [pageLimit, setPageLimit] = useState('');
   const [descriptions, setDescriptions] = useState(false);
   const [images, setImages] = useState(false);
   const [omitFragments, setOmitFragments] = useState(true);
@@ -85,7 +86,9 @@ export function GameScanDialog({ username, settings, itemText, itemStale, onAppl
 
   async function start() {
     setStarting(true); setError('');
-    try { setScan(await api.startGameScan({ descriptions, images, omitFragments, ...settings })); }
+    try {
+      setScan(await api.startGameScan({ pageLimit: pageLimit === '' ? undefined : Number(pageLimit), descriptions, images, omitFragments, ...settings }));
+    }
     catch (error) { setError(error instanceof Error ? error.message : '扫描失败'); }
     finally { setStarting(false); }
   }
@@ -99,6 +102,9 @@ export function GameScanDialog({ username, settings, itemText, itemStale, onAppl
   if (!scan || scan.status === 'failed') return <Modal title="扫描范围" onClose={close}>
     <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); if (username) void start(); else onLogin(); }}>
       <label className="checkbox"><input type="checkbox" checked disabled />背包扫描</label>
+      <label className="field"><span>扫描页数</span><input type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1} placeholder="全部"
+        aria-describedby="scan-page-limit-hint" value={pageLimit} onChange={(event) => setPageLimit(event.target.value)} /></label>
+      <small id="scan-page-limit-hint" className="muted">从第 1 页开始，留空扫描全部。</small>
       <label className="checkbox"><input type="checkbox" checked={descriptions} onChange={(event) => setDescriptions(event.target.checked)} />描述扫描</label>
       <label className="checkbox"><input type="checkbox" checked={images} onChange={(event) => setImages(event.target.checked)} />图片扫描</label>
       <label className="checkbox"><input type="checkbox" checked={omitFragments} onChange={(event) => setOmitFragments(event.target.checked)} />省略碎片</label>
