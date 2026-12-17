@@ -146,6 +146,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
   app.post<{ Body: GameScanOptions & { pageLimit?: number } }>('/api/game-scans', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['descriptions', 'images', 'omitFragments', 'intervalMs'], properties: {
       descriptions: { type: 'boolean' }, images: { type: 'boolean' }, omitFragments: { type: 'boolean' },
+      quickScan: { type: 'boolean' },
       intervalMs: { type: 'integer', minimum: GAME_API_INTERVAL.min, maximum: GAME_API_INTERVAL.max },
       concurrency: { type: 'integer', minimum: GAME_SCAN_CONCURRENCY.min, maximum: GAME_SCAN_CONCURRENCY.max, default: GAME_SCAN_CONCURRENCY.default },
       pageStart: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },

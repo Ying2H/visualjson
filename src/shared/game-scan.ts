@@ -11,6 +11,7 @@ export interface GameScanOptions extends GameApiSettings {
   pageEnd?: number;
   descriptions: boolean;
   images: boolean;
+  quickScan?: boolean;
   omitFragments: boolean;
 }
 
@@ -30,7 +31,7 @@ export interface GameImageReview {
   id: number;
   name: string;
   filename?: string;
-  status: 'new' | 'different' | 'same' | 'locked' | 'unavailable';
+  status: 'new' | 'different' | 'same' | 'skipped' | 'locked' | 'unavailable';
   wikiFiles: { filename: string; preview?: string }[];
   message?: string;
 }

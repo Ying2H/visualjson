@@ -1,5 +1,31 @@
 import { expect, test } from '@playwright/test';
 
+test('quick scan skips existing images and still checks missing descriptions and images', async ({ page, request }) => {
+  const session = await request.get('/api/session');
+  const headers = { 'x-visualjson-token': (await session.json()).csrfToken };
+  await request.post('/api/login', { headers, data: { fields: { username: 'QuickScan' }, remember: false, continuing: false } });
+  await page.addInitScript(() => localStorage.setItem('visualjson-game-api-interval', '100'));
+  await page.goto('/');
+  await page.getByRole('button', { name: '扫描', exact: true }).click();
+  const range = page.getByRole('dialog', { name: '扫描范围' });
+  const quickScan = range.getByRole('checkbox', { name: '快扫模式' });
+  await expect(quickScan).not.toBeChecked();
+  await quickScan.check();
+  await range.getByRole('checkbox', { name: '描述扫描' }).check();
+  await range.getByRole('checkbox', { name: '图片扫描' }).check();
+  await range.getByRole('button', { name: '开始扫描' }).click();
+
+  const result = page.getByRole('dialog', { name: '确认扫描结果' });
+  const modified = result.getByRole('region', { name: '修改描述', exact: true });
+  await expect(modified.getByRole('checkbox', { name: /淡水/ })).toBeVisible();
+  await result.getByRole('button', { name: '图片', exact: true }).click();
+  await expect(result.getByRole('region', { name: '图片差异', exact: true })).toHaveCount(0);
+  await expect(result.getByRole('region', { name: '新增图片', exact: true }).getByRole('checkbox', { name: /星光矿石/ })).toBeVisible();
+  await result.getByText(/其余图片核对结果/).click();
+  await expect(result.getByText(/淡水 · 已跳过比对 · Wiki 已有 淡水\.png/)).toBeVisible();
+  await result.getByRole('button', { name: '完成' }).click();
+});
+
 test('persists scan settings and keeps compact bulk text and image selections independent', async ({ page, request }) => {
   const session = await request.get('/api/session');
   await request.post('/api/logout', { headers: { 'x-visualjson-token': (await session.json()).csrfToken }, data: {} });

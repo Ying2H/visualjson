@@ -128,6 +128,7 @@ export class GameScan {
       const names = imageSuffixes.flatMap((ext) => [`${stem}.${ext}`, `${stem}.${ext.toUpperCase()}`]);
       const wikiFiles = await wiki.gameFiles(names, this.request);
       review.wikiFiles = wikiFiles.map(({ filename, preview }) => ({ filename, preview }));
+      if (this.options.quickScan && wikiFiles.length) return { ...review, status: 'skipped' };
       const image = await wiki.gameImage(item, this.request);
       if (!image) return { ...review, message: '游戏未提供图片' };
       if (image.sha1 === lockedGameImageSha1) return { ...review, status: 'locked' };
@@ -182,6 +183,10 @@ export class GameScan {
       let descriptionFailures: string[] = [];
       if (this.options.descriptions) {
         const failures = await this.scanItems('descriptions', items, async (item, i) => {
+          if (this.options.quickScan) {
+            const description = valueAt(root, ['records', item.name, '500']);
+            if (typeof description === 'string' && description.trim()) return;
+          }
           try { changes[i].descriptions = compareDescriptions(root, await this.details(wiki, item)); }
           catch (error) { stopOnSessionError(error, this.controller.signal); return item.name; }
         });

@@ -88,6 +88,36 @@ describe('game scan', () => {
     } finally { scan.close(); }
   });
 
+  it('in quick scan skips existing 500% descriptions and Wiki images before requesting their game data', async () => {
+    const wiki = new DemoWiki(); wiki.username = 'Scanner';
+    const items = wiki.pages.items;
+    items.text = editText(items.text, ['records', '淡水', '500'], '已有描述');
+    items.text = editText(items.text, ['records', '星光矿石'], { '500': '  ' });
+    const inventory = vi.spyOn(wiki, 'gameInventory');
+    const files = vi.spyOn(wiki, 'gameFiles');
+    const images = vi.spyOn(wiki, 'gameImage');
+    const scan = new GameScan('Scanner', { ...settings, descriptions: true, images: true, quickScan: true });
+    try {
+      await scan.run(wiki);
+      expect(inventory.mock.calls.map(([, query]) => query)).toEqual(['', '', '星光矿石', '开盒机', '暗色种子']);
+      expect(files.mock.calls.map(([names]) => names[0])).toEqual(['淡水.png', '星光矿石.png', '暗色种子.png']);
+      expect(images.mock.calls.map(([item]) => item.name)).toEqual(['星光矿石', '暗色种子']);
+      expect(scan.state).toMatchObject({ status: 'ready', result: {
+        changes: [
+          { name: '星光矿石', missing: false, descriptions: [{ level: 100, after: '矿石表面闪着星光。' }] },
+          { name: '开盒机', missing: true }, { name: '暗色种子', missing: true },
+        ],
+        images: [
+          { id: 0, name: '淡水', status: 'skipped', wikiFiles: [{ filename: '淡水.png' }] },
+          { name: '星光矿石', status: 'new' }, { name: '暗色种子', status: 'locked' },
+        ],
+        descriptionFailures: [],
+      } });
+      expect(scan.preview(0)).toBeUndefined();
+      await expect(scan.upload(wiki, [0])).rejects.toMatchObject({ code: 'scanselection' });
+    } finally { scan.close(); }
+  });
+
   it('recognizes a Wiki image whose filename starts with a lowercase letter', async () => {
     const wiki = new DemoWiki(); wiki.username = 'Scanner';
     const item = { id: 'warp', name: 'warp', collection: 100, descriptions: [], image: '' };

@@ -59,6 +59,7 @@ export function GameScanDialog({ username, settings, itemText, itemStale, onAppl
   const [pageEnd, setPageEnd] = useState('');
   const [descriptions, setDescriptions] = useState(false);
   const [images, setImages] = useState(false);
+  const [quickScan, setQuickScan] = useState(false);
   const [omitFragments, setOmitFragments] = useState(true);
   const [scan, setScan] = useState<GameScanState>();
   const [error, setError] = useState('');
@@ -91,7 +92,7 @@ export function GameScanDialog({ username, settings, itemText, itemStale, onAppl
       setScan(await api.startGameScan({
         pageStart: pageStart === '' ? undefined : Number(pageStart),
         pageEnd: pageEnd === '' ? undefined : Number(pageEnd),
-        descriptions, images, omitFragments, ...settings,
+        descriptions, images, quickScan, omitFragments, ...settings,
       }));
     }
     catch (error) { setError(error instanceof Error ? error.message : '扫描失败'); }
@@ -115,6 +116,11 @@ export function GameScanDialog({ username, settings, itemText, itemStale, onAppl
       </div>
       <label className="checkbox"><input type="checkbox" checked={descriptions} onChange={(event) => setDescriptions(event.target.checked)} />描述扫描</label>
       <label className="checkbox"><input type="checkbox" checked={images} onChange={(event) => setImages(event.target.checked)} />图片扫描</label>
+      <div>
+        <label className="checkbox"><input type="checkbox" checked={quickScan} onChange={(event) => setQuickScan(event.target.checked)}
+          aria-describedby="quick-scan-help" />快扫模式</label>
+        <small id="quick-scan-help" className="muted">物品已有 500% 描述时跳过描述扫描，Wiki 有同名图片时跳过比对。</small>
+      </div>
       <label className="checkbox"><input type="checkbox" checked={omitFragments} onChange={(event) => setOmitFragments(event.target.checked)} />省略碎片</label>
       <p className="muted">API 访问间隔 {settings.intervalMs} 毫秒，扫描并发数 {settings.concurrency}。</p>
       {(error || scan?.message) && <p role="alert" className="error">{error || scan?.message}</p>}

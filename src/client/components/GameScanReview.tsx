@@ -10,7 +10,7 @@ const textGroups = [
   { kind: 'changedDescription', label: '修改描述' },
 ] as const satisfies { kind: GameDraftEditKind; label: string }[];
 const imageGroups = [{ kind: 'new', label: '新增图片' }, { kind: 'different', label: '图片差异' }] as const;
-const imageLabels = { new: '新增图片', different: '图片差异', same: '图片一致', locked: '图片未解锁', unavailable: '图片待核对' };
+const imageLabels = { new: '新增图片', different: '图片差异', same: '图片一致', skipped: '已跳过比对', locked: '图片未解锁', unavailable: '图片待核对' };
 
 function SelectionActions({ label, count, total, disabled, onSelect }: {
   label: string; count: number; total: number; disabled?: boolean; onSelect: (select: boolean) => void;
@@ -132,7 +132,7 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
     } catch (error) { setError(error instanceof Error ? error.message : '应用失败'); }
   }
 
-  const otherImages = result.images.filter((image) => image.status === 'same' || image.status === 'locked' || image.status === 'unavailable');
+  const otherImages = result.images.filter((image) => image.status !== 'new' && image.status !== 'different');
   const { firstPage, pagesScanned, totalPages } = result;
   const pageRange = firstPage !== undefined && pagesScanned > 1 ? `${firstPage}–${firstPage + pagesScanned - 1}` : firstPage;
   return <Modal title="确认扫描结果" wide onClose={() => { if (!uploading) onClose(); }}>
