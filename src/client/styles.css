@@ -132,6 +132,8 @@ details[open] > summary { margin-bottom: 16px; }
 .references ul, .validation-details ul { padding-left: 18px; line-height: 1.9; color: var(--muted); font-size: 12px; }
 .notice, .inline-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: #fff8e9; color: #836830; border-radius: 6px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .notice { margin-bottom: 14px; }
+.sync-notice { display: block; list-style: none; margin-top: 0; }
+.sync-notice li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .inline-notice { margin: 12px 22px 0; display: block; }
 .inline-notice.error { color: #b34040; background: #fcf0f0; }
 .validation-details { padding: 12px 22px 0; color: #946b34; }
@@ -254,7 +256,7 @@ details[open] > summary { margin-bottom: 16px; }
 }
 @media (max-width: 540px) {
   .app-header { height: auto; min-height: 68px; flex-wrap: wrap; gap: 6px; padding: 10px 0; }
-  .header-actions { margin-left: auto; }
+  .header-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
   .workspace { grid-template-columns: 128px minmax(0, 1fr); }
   .search-row { padding: 12px 7px 8px; gap: 1px; }
   .search-row input { padding: 7px; font-size: 11px; }

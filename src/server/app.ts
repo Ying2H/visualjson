@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { GAME_API_INTERVAL, GAME_SCAN_CONCURRENCY, type GameScanOptions } from '../shared/game-scan.js';
 import { pageDefinition, PAGES, type PublishRequest } from '../shared/model.js';
 import { GameScan } from './game-scan.js';
@@ -13,6 +13,7 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
   await app.register(cookie);
   const browserSession = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(32).toString('hex');
+  const instanceId = randomUUID();
   let remembered = false;
   let notice: string | undefined;
   let rememberPending = false;
@@ -88,10 +89,10 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     reply.setCookie('visualjson', browserSession, { path: '/', httpOnly: true, sameSite: 'strict' });
     try {
       const identity = await wiki.identity(); cachedUsername = identity.username;
-      return { ...identity, remembered, notice, csrfToken, demo };
+      return { ...identity, remembered, notice, csrfToken, demo, instanceId };
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== 'transport') throw error;
-      return { username: cachedUsername, canEdit: false, remembered, notice: 'Wiki 暂时无法连接，可以继续编辑本地草稿', csrfToken, demo };
+      return { username: cachedUsername, canEdit: false, remembered, notice: 'Wiki 暂时无法连接，可以继续编辑本地草稿', csrfToken, demo, instanceId };
     }
   }));
   app.get<{ Params: { id: string } }>('/api/pages/:id', async (request) => locked(async () => {

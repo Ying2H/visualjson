@@ -43,6 +43,15 @@ describe('conservative three-way merge', () => {
     const choices = Object.fromEntries(result.conflicts.map((conflict) => [JSON.stringify(conflict.path), 'local' as const]));
     expect(parseJson(resolveConflicts(JSON.stringify(result.merged), result.conflicts, choices)).pools).toEqual([]);
   });
+  it('preserves both sides’ insertion order or reports a list conflict', () => {
+    const pool = (name: string) => ({ name, kind: 'travel' });
+    const base = { pools: ['A', 'B', 'C'].map(pool) };
+    const local = { pools: ['A', 'X', 'B', 'C'].map(pool) };
+    const remote = { pools: ['A', 'B', 'Y', 'C'].map(pool) };
+    expect(mergeDocuments(base, local, remote)).toEqual({ conflicts: [], merged: { pools: ['A', 'X', 'B', 'Y', 'C'].map(pool) } });
+    const conflicting = { pools: ['A', 'B', 'X', 'C'].map(pool) };
+    expect(mergeDocuments(base, local, conflicting).conflicts).toMatchObject([{ path: ['pools'] }]);
+  });
   it('merges prototype-like keys without mutating prototypes or inputs', () => {
     const base = parseJson('{"__proto__":{"x":1}}');
     const local = parseJson('{"__proto__":{"x":2}}');

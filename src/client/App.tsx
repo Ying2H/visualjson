@@ -17,7 +17,11 @@ interface DocumentState { base: Snapshot; text: string; lastValid: string; versi
 type Documents = Partial<Record<PageId, DocumentState>>;
 type Operation = 'add' | 'copy' | 'rename' | 'delete';
 interface Review { id: PageId; remote: Snapshot; text: string; conflicts: Conflict[] }
+interface SyncReview extends Review { before: DocumentState }
+interface SyncProblem { message: string; review?: SyncReview }
+type SyncProblems = Partial<Record<PageId, SyncProblem>>;
 interface PublishResult { id: PageId; status: string }
+const startupSyncKey = 'visualjson-startup-sync';
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败';
 const pageLabel = (id: PageId) => PAGES.find((page) => page.id === id)!.label;
 
@@ -29,6 +33,30 @@ function makeState(base: Snapshot, draft?: Draft): DocumentState {
   let lastValid = text;
   try { parseJson(text); } catch { lastValid = draft?.lastValidText ?? draft?.base.text ?? base.text; }
   return { base: draft?.base ?? base, text, lastValid, version: 0, saved: draft ? '已恢复草稿' : '无本地更改' };
+}
+
+async function reviewDraft(id: PageId, document: DocumentState, remote: Snapshot, sourceText: string): Promise<Review> {
+  if (remote.pageid !== document.base.pageid) throw new Error('线上页面已重建或移动，请核对草稿');
+  const local = validateText(id, document.text);
+  const sameRevision = remote.revid === document.base.revid;
+  const verifiedBase = sameRevision ? remote : await api.revision(id, document.base.revid);
+  const base = parseJson(verifiedBase.text);
+  if (verifiedBase.pageid !== document.base.pageid || verifiedBase.revid !== document.base.revid || !equal(base, parseJson(document.base.text))) throw new Error('草稿基准内容与 Wiki 修订不一致，不能自动合并；请导出后检查草稿');
+  const { merged, conflicts } = mergeDocuments(base, local, validateText(id, remote.text));
+  return { id, remote, text: sameRevision ? document.text : reconcileText(sourceText, merged), conflicts };
+}
+
+function ConflictChoices({ conflicts, choices, onChoose }: { conflicts: Conflict[]; choices: Record<string, 'local' | 'remote'>; onChoose: (key: string, side: 'local' | 'remote') => void }) {
+  return conflicts.map((conflict) => {
+    const key = JSON.stringify(conflict.path);
+    return <div className="conflict" key={key}>
+      <h3>{conflict.path.join(' / ')}</h3>
+      <div className="conflict-options">{(['local', 'remote'] as const).map((side) => <button key={side} className={choices[key] === side ? 'chosen' : ''}
+        aria-pressed={choices[key] === side} onClick={() => onChoose(key, side)}><strong>{side === 'local' ? '我的修改' : '线上修改'}</strong>
+        <pre>{conflict[side].present ? JSON.stringify(conflict[side].value, null, 2).slice(0, 2200) : '删除'}</pre></button>)}</div>
+      <details><summary>基准内容</summary><pre>{conflict.base.present ? JSON.stringify(conflict.base.value, null, 2).slice(0, 2200) : '原来不存在'}</pre></details>
+    </div>;
+  });
 }
 
 function LoginPanel({ onLogged }: { onLogged: () => Promise<void> }) {
@@ -78,7 +106,11 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [modal, setModal] = useState<'login' | 'operation' | 'logout' | 'review' | 'selectPublish' | 'results' | 'restore' | 'transfer' | 'import' | 'discard' | 'scan' | 'settings' | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncProblems, setSyncProblems] = useState<SyncProblems>({});
+  const [syncReview, setSyncReview] = useState<SyncReview>();
+  const [syncError, setSyncError] = useState('');
+  const [modal, setModal] = useState<'login' | 'operation' | 'logout' | 'review' | 'syncReview' | 'selectPublish' | 'results' | 'restore' | 'transfer' | 'import' | 'discard' | 'scan' | 'settings' | null>(null);
   const [gameSettings, setGameSettings] = useState(readGameScanSettings);
   const [operation, setOperation] = useState<Operation>('add');
   const [newName, setNewName] = useState('');
@@ -93,7 +125,9 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const update = useCallback((callback: (previous: Documents) => Documents) => {
-    setDocuments((previous) => { const next = callback(previous); documentsRef.current = next; return next; });
+    const next = callback(documentsRef.current);
+    documentsRef.current = next;
+    setDocuments(next);
   }, []);
 
   const saveOne = useCallback((id: PageId): Promise<void> => {
@@ -122,36 +156,88 @@ export default function App() {
     await Promise.all(PAGES.map((page) => saveOne(page.id)));
   }, [saveOne]);
 
-  async function loadPages(account: string | null) {
+  function checkSyncTarget(id: PageId, before: DocumentState | undefined, account: string | null) {
+    const latest = documentsRef.current[id];
+    if (latest?.stale) throw new Error('请先恢复其他标签页更新的草稿');
+    if (owner.current !== account || latest?.version !== before?.version || latest?.base !== before?.base) throw new Error('草稿已变化，请重新同步');
+  }
+
+  async function applySync(id: PageId, before: DocumentState | undefined, remote: Snapshot, text: string, account: string | null) {
+    checkSyncTarget(id, before, account);
+    validateText(id, text);
+    const persist = before && (generations.current[id] !== undefined || before.version !== savedVersions.current[id]);
+    const version = persist ? before.version + 1 : 0;
+    if (!persist) savedVersions.current[id] = version;
+    update((old) => ({ ...old, [id]: { base: remote, text, lastValid: text, version, saved: persist ? '暂存中…' : '无本地更改' } }));
+    if (persist) {
+      await saveOne(id);
+      if ((savedVersions.current[id] ?? 0) < version) throw new Error('草稿暂存未完成，请核对草稿后重新同步');
+    }
+  }
+
+  async function syncPage(id: PageId, remote: Snapshot, account: string | null): Promise<SyncProblem | undefined> {
+    const before = documentsRef.current[id];
+    if (before?.base.pageid === remote.pageid && before.base.revid === remote.revid) return;
+    checkSyncTarget(id, before, account);
+    let text = remote.text;
+    if (before && before.text !== before.base.text) {
+      const review = await reviewDraft(id, before, remote, before.text);
+      checkSyncTarget(id, before, account);
+      if (review.conflicts.length) return { message: `${review.conflicts.length} 处冲突需要处理`, review: { ...review, before } };
+      text = review.text;
+    }
+    await applySync(id, before, remote, text, account);
+  }
+
+  async function loadPages(account: string | null, startupSync = false) {
     setLoading(true); owner.current = account;
     generations.current = {}; savedVersions.current = {};
-    documentsRef.current = {}; setDocuments({});
+    update(() => ({})); setSyncProblems({});
     let failures = 0;
+    let complete = true;
+    const problems: SyncProblems = {};
     await Promise.all(PAGES.map(async ({ id }) => {
       try {
         let stored: Draft | undefined;
         try { stored = await readDraft(account, id); }
-        catch { setNotice('本地草稿存储不可用，仍可读取线上数据；请使用导出备份'); }
-        let base: Snapshot;
-        try { base = await api.page(id); }
+        catch { complete = false; setNotice('本地草稿存储不可用，仍可读取线上数据；请使用导出备份'); }
+        let remote: Snapshot | undefined;
+        try { remote = await api.page(id); }
         catch (error) {
           if (!stored) throw error;
-          base = stored.base;
+          complete = false;
           setNotice('Wiki 无法连接，已恢复本地草稿；发布前将重新核验线上版本');
         }
         if (owner.current !== account) return;
         generations.current[id] = stored?.generation;
         savedVersions.current[id] = 0;
-        update((old) => ({ ...old, [id]: makeState(base, stored) }));
-      } catch (error) { failures++; setNotice(`${pageLabel(id)}：${message(error)}`); }
+        update((old) => ({ ...old, [id]: makeState(remote ?? stored!.base, stored) }));
+        if (startupSync && remote) {
+          try {
+            const problem = await syncPage(id, remote, account);
+            if (problem) problems[id] = problem;
+          } catch (error) { problems[id] = { message: message(error) }; }
+        }
+      } catch (error) { failures++; problems[id] = { message: message(error) }; }
     }));
+    setSyncProblems(problems);
     setLoading(false);
-    if (failures === PAGES.length) setNotice('无法加载数据。请检查网络后点击重新读取。');
+    if (failures === PAGES.length) setNotice('无法加载数据。请检查网络后点击同步。');
+    return complete && !Object.keys(problems).length;
   }
 
   useEffect(() => {
     let alive = true;
-    void api.session().then(async (session) => { if (!alive) return; setIdentity(session); if (session.notice) setNotice(session.notice); await loadPages(session.username); }).catch((error) => { setLoading(false); setNotice(message(error)); });
+    void api.session().then(async (session) => {
+      if (!alive) return;
+      setIdentity(session);
+      if (session.notice) setNotice(session.notice);
+      let startupSync = true;
+      try { startupSync = localStorage.getItem(startupSyncKey) !== session.instanceId; } catch { /* Sync when browser storage is unavailable. */ }
+      if (await loadPages(session.username, startupSync) && startupSync) {
+        try { localStorage.setItem(startupSyncKey, session.instanceId); } catch { /* A later load may sync again. */ }
+      }
+    }).catch((error) => { setLoading(false); setNotice(message(error)); });
     return () => { alive = false; };
   }, []);
 
@@ -282,17 +368,35 @@ export default function App() {
     } catch (error) { setNotice(message(error)); }
   }
 
-  async function refresh() {
-    setBusy(true); setNotice('');
+  async function synchronize(ids = PAGES.map(({ id }) => id)) {
+    setSyncing(true); setNotice('');
     try {
-      await flush();
       const session = await api.session();
-      if (session.username !== owner.current) { setIdentity(session); await loadPages(session.username); return; }
-      if (!current) { await loadPages(owner.current); return; }
-      const remote = await api.page(active);
-      if (current.text !== current.base.text) setNotice(remote.revid === current.base.revid ? '线上版本未变，本地草稿已保留' : '线上已有更新；发布时将进行三方合并，本地草稿已保留');
-      else update((old) => ({ ...old, [active]: { ...makeState(remote), version: (old[active]?.version ?? 0) + 1, saved: '暂存中…' } }));
-    } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
+      if (session.username !== owner.current) {
+        await flush();
+        setIdentity(session);
+        await loadPages(session.username, true);
+        return;
+      }
+      setIdentity(session);
+      const updates = await Promise.all(ids.map(async (id): Promise<[PageId, SyncProblem | undefined]> => {
+        try { return [id, await syncPage(id, await api.page(id), session.username)]; }
+        catch (error) { return [id, { message: message(error) }]; }
+      }));
+      setSyncProblems((old) => ({ ...old, ...Object.fromEntries(updates) }));
+    } catch (error) { setNotice(message(error)); } finally { setSyncing(false); }
+  }
+
+  async function resolveSync() {
+    if (!syncReview) return;
+    setBusy(true); setSyncError('');
+    try {
+      const { id, before, remote, text, conflicts } = syncReview;
+      await applySync(id, before, remote, resolveConflicts(text, conflicts, choices), owner.current);
+      setSyncProblems((old) => ({ ...old, [id]: undefined }));
+      setModal(null);
+    } catch (error) { setSyncError(message(error)); }
+    finally { setBusy(false); }
   }
 
   async function discardCurrent() {
@@ -308,8 +412,8 @@ export default function App() {
       await discardDraft(account, id, generations.current[id]);
       delete generations.current[id]; savedVersions.current[id] = 0;
       const restored = makeState(remote);
-      documentsRef.current = { ...documentsRef.current, [id]: restored };
       update((old) => ({ ...old, [id]: restored }));
+      setSyncProblems((old) => ({ ...old, [id]: undefined }));
       channel.current?.postMessage({ id, owner: account, generation: undefined, writer: TAB_ID });
       setModal(null); setNotice(`已放弃${pageLabel(id)}草稿，恢复线上修订 ${remote.revid}`);
     } catch (error) { setNotice(`${message(error)}；当前草稿已保留`); }
@@ -352,14 +456,8 @@ export default function App() {
       await saveOne(id);
       const document = documentsRef.current[id]!;
       if (document.stale) throw new Error('请先处理其他标签页的草稿更新');
-      const local = validateText(id, document.text);
       const remote = await api.page(id);
-      if (remote.pageid !== document.base.pageid) throw new Error('页面已被删除重建或移动，不能使用原基准发布');
-      const verifiedBase = remote.revid === document.base.revid ? remote : await api.revision(id, document.base.revid);
-      if (verifiedBase.pageid !== document.base.pageid || verifiedBase.revid !== document.base.revid || !equal(parseJson(verifiedBase.text), parseJson(document.base.text))) throw new Error('草稿基准内容与 Wiki 修订不一致，不能自动合并；请导出后检查草稿');
-      const result = mergeDocuments(parseJson(verifiedBase.text), local, validateText(id, remote.text));
-      const text = remote.revid === document.base.revid ? document.text : reconcileText(remote.text, result.merged);
-      setReview({ id, remote, text, conflicts: result.conflicts }); setChoices({}); setSummary(''); setModal('review');
+      setReview(await reviewDraft(id, document, remote, remote.text)); setChoices({}); setSummary(''); setModal('review');
     } catch (error) { await finishPublication(error); } finally { setBusy(false); }
   }
   function beginPublish(ids: PageId[]) {
@@ -367,10 +465,13 @@ export default function App() {
     publication.current = { ids: [...ids], results: [] };
     if (ids[0]) void prepare(ids[0]);
   }
+  const openReview = modal === 'syncReview' ? syncReview : review;
   const resolvedText = useMemo(() => {
-    if (!review) return '';
-    try { return resolveConflicts(review.text, review.conflicts, choices); } catch { return review.text; }
-  }, [review, choices]);
+    if (!openReview) return '';
+    try { return resolveConflicts(openReview.text, openReview.conflicts, choices); } catch { return openReview.text; }
+  }, [openReview, choices]);
+  const unresolved = openReview?.conflicts.some(({ path }) => !choices[JSON.stringify(path)]);
+  const chooseConflict = (key: string, side: 'local' | 'remote') => setChoices((old) => ({ ...old, [key]: side }));
   async function publish() {
     if (!review || !identity.username) return;
     setBusy(true);
@@ -386,25 +487,37 @@ export default function App() {
         return { ...old, [review.id]: { ...existing, base: saved, text: existing.text === before.text ? saved.text : existing.text, lastValid: existing.text === before.text ? saved.text : existing.lastValid, version: existing.version + 1, saved: '暂存中…' } };
       });
       await saveOne(review.id);
+      setSyncProblems((old) => ({ ...old, [review.id]: undefined }));
       publication.current.results.push({ id: review.id, status: `已发布 · 修订 ${saved.revid}` });
       publication.current.ids.shift();
       if (publication.current.ids[0]) await prepare(publication.current.ids[0]); else await finishPublication();
     } catch (error) { await finishPublication(error); } finally { setBusy(false); }
   }
 
+  const syncingReview = modal === 'syncReview';
   return <div className="app-shell">
-    <header className="app-header"><div className="brand">VisualJSON<span>Wymbot</span>{identity.demo && <small className="demo-tag">离线演示</small>}</div><div className="header-actions"><button className="quiet" disabled={busy} onClick={() => setModal('settings')}>设置</button><button className="quiet account-button" onClick={() => setModal(identity.username ? 'logout' : 'login')}>{identity.username ?? '登录'}</button><button disabled={busy || loading} onClick={() => setModal('scan')}>扫描</button><button className="primary" disabled={busy || loading || !dirtyPages.length} onClick={() => {
+    <header className="app-header"><div className="brand">VisualJSON<span>Wymbot</span>{identity.demo && <small className="demo-tag">离线演示</small>}</div><div className="header-actions"><button className="quiet" disabled={busy || syncing} onClick={() => setModal('settings')}>设置</button><button className="quiet account-button" disabled={busy || loading || syncing} onClick={() => setModal(identity.username ? 'logout' : 'login')}>{identity.username ?? '登录'}</button><button disabled={busy || loading || syncing} onClick={() => { void synchronize(); }}>{syncing ? '同步中…' : '同步'}</button><button disabled={busy || loading || syncing} onClick={() => setModal('scan')}>扫描</button><button className="primary" disabled={busy || loading || syncing || !dirtyPages.length} onClick={() => {
       if (!identity.username) { setModal('login'); return; }
       if (dirtyPages.length > 1) { setPublishSelection(dirtyPages.includes(active) ? [active] : [dirtyPages[0]]); setModal('selectPublish'); } else beginPublish(dirtyPages);
     }}>{busy ? '处理中…' : '发布'}</button></div></header>
     <nav className="page-tabs" aria-label="数据页面">{PAGES.map((page) => <button key={page.id} className={active === page.id ? 'active' : ''} aria-current={active === page.id ? 'page' : undefined} onClick={() => { setActive(page.id); setSearch(''); }}>{page.label}{dirtyPages.includes(page.id) && <span className="dirty-dot" aria-label="有本地更改" />}</button>)}</nav>
     {notice && <div className="notice" role="status"><span>{notice}</span><button className="icon-button" aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
+    {PAGES.some(({ id }) => syncProblems[id]) && <ul className="notice sync-notice" aria-label="同步待处理" aria-live="polite">
+      {PAGES.map(({ id, label }) => {
+        const problem = syncProblems[id];
+        if (!problem) return null;
+        return <li key={id}><span>{label} · {problem.message}</span>{problem.review &&
+          <button className="quiet" disabled={busy || syncing} aria-label={`处理${label}冲突`} onClick={() => {
+            setSyncReview(problem.review); setChoices({}); setSyncError(''); setModal('syncReview'); setActive(id); setSearch('');
+          }}>处理冲突</button>}</li>;
+      })}
+    </ul>}
     <main className="workspace">
       <aside className="entry-sidebar">
         {active === 'fishing' && <div className="segmented fishing-sections" role="group" aria-label="钓鱼数据分类">{(['grounds', 'disassembly'] as const).map((section) => <button key={section} className={fishingSection === section ? 'active' : ''} aria-pressed={fishingSection === section} onClick={() => { setFishingSection(section); setSearch(''); }}>{section === 'grounds' ? '钓场' : '分解'}</button>)}</div>}
-        <div className="search-row"><input placeholder="搜索条目" aria-label="搜索条目" value={search} onChange={(event) => setSearch(event.target.value)} /><button className="icon-button add-button" aria-label="新增条目" disabled={!current || Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('add')}>+</button></div><div className="entry-list" aria-label="条目列表">{visible.map((entry) => <button key={entry.key} className={chosen?.key === entry.key ? 'selected' : ''} onClick={() => setSelected({ ...selected, [active]: entry.key })}>{entry.name}</button>)}{!visible.length && <p className="empty-list">{loading ? '加载中…' : search ? '无匹配条目' : '暂无条目'}</p>}</div><footer className="sidebar-footer"><span>{entries.length} 条</span><button className="quiet" disabled={busy} onClick={() => { void refresh(); }}>重新读取</button></footer></aside>
+        <div className="search-row"><input placeholder="搜索条目" aria-label="搜索条目" value={search} onChange={(event) => setSearch(event.target.value)} /><button className="icon-button add-button" aria-label="新增条目" disabled={!current || Boolean(parsed.syntax) || current.stale} onClick={() => startOperation('add')}>+</button></div><div className="entry-list" aria-label="条目列表">{visible.map((entry) => <button key={entry.key} className={chosen?.key === entry.key ? 'selected' : ''} onClick={() => setSelected({ ...selected, [active]: entry.key })}>{entry.name}</button>)}{!visible.length && <p className="empty-list">{loading ? '加载中…' : search ? '无匹配条目' : '暂无条目'}</p>}</div><footer className="sidebar-footer"><span>{entries.length} 条</span><button className="quiet" disabled={busy || loading || syncing} onClick={() => { void synchronize([active]); }}>重新读取</button></footer></aside>
       <section className="editor-panel">
-        <div className="editor-toolbar"><div className="segmented"><button className={mode === 'form' ? 'active' : ''} onClick={() => setMode('form')}>表单</button><button className={mode === 'source' ? 'active' : ''} onClick={() => setMode('source')}>JSON</button></div><div className="draft-actions"><button className="quiet" onClick={() => fileInput.current?.click()}>导入</button><button className="quiet" disabled={!current} onClick={() => { if (current) { try { downloadDraft(draftOf(active, current, owner.current)); } catch (error) { setNotice(message(error)); } } }}>导出草稿</button><button className="quiet" disabled={!current || busy} onClick={() => { setNotice(''); setModal('discard'); }}>放弃草稿</button></div></div>
+        <div className="editor-toolbar"><div className="segmented"><button className={mode === 'form' ? 'active' : ''} onClick={() => setMode('form')}>表单</button><button className={mode === 'source' ? 'active' : ''} onClick={() => setMode('source')}>JSON</button></div><div className="draft-actions"><button className="quiet" disabled={loading || syncing} onClick={() => fileInput.current?.click()}>导入</button><button className="quiet" disabled={!current} onClick={() => { if (current) { try { downloadDraft(draftOf(active, current, owner.current)); } catch (error) { setNotice(message(error)); } } }}>导出草稿</button><button className="quiet" disabled={!current || busy || loading || syncing} onClick={() => { setNotice(''); setModal('discard'); }}>放弃草稿</button></div></div>
         {current?.stale && <div className="inline-notice" role="alert">其他标签页已更新草稿。请先导出当前内容，再<button className="quiet" onClick={() => setModal('restore')}>恢复最新草稿</button>。</div>}
         {parsed.syntax && <div className="inline-notice error" role="alert">{parsed.syntax}</div>}
         {parsed.issues.length > 0 && <details className="validation-details"><summary>{parsed.issues.length} 项数据需要检查</summary><ul>{parsed.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
@@ -439,7 +552,21 @@ export default function App() {
     {modal === 'transfer' && <Modal title="转入未登录草稿" onClose={() => setModal(null)}><p>将刚才的未登录更改转入 {identity.username}？原未登录草稿仍保留。</p><footer className="dialog-actions"><button onClick={() => setModal(null)}>只切换账号</button><button className="primary" onClick={() => adopt(pendingTransfer.current)}>转入当前账号</button></footer></Modal>}
     {modal === 'import' && imported.current && <Modal title="导入草稿" onClose={() => setModal(null)}><p>导入 {pageLabel(imported.current.id)} 草稿{imported.current.owner === null && identity.username ? `并归属 ${identity.username}` : ''}？已有本地修改不会自动覆盖。</p><footer className="dialog-actions"><button onClick={() => setModal(null)}>取消</button><button className="primary" onClick={() => { const draft = imported.current!; adopt({ [draft.id]: makeState(draft.base, draft) }); setActive(draft.id); }}>导入</button></footer></Modal>}
     {modal === 'selectPublish' && <Modal title="选择发布页面" onClose={() => setModal(null)}><div className="dialog-form">{dirtyPages.map((id) => <label key={id} className="checkbox"><input type="checkbox" checked={publishSelection.includes(id)} onChange={(event) => setPublishSelection((old) => event.target.checked ? [...old, id] : old.filter((value) => value !== id))} />{pageLabel(id)}</label>)}<small className="muted">逐页确认与发布，失败后停止，不回滚已成功的页面。</small><footer className="dialog-actions"><button onClick={() => setModal(null)}>取消</button><button className="primary" disabled={!publishSelection.length} onClick={() => beginPublish(publishSelection)}>查看差异</button></footer></div></Modal>}
-    {modal === 'review' && review && <Modal title={`发布 · ${pageLabel(review.id)}`} wide onClose={() => { if (!busy) { publication.current.ids = []; setModal(null); } }}><div className="review-content">{review.conflicts.map((conflict) => <div className="conflict" key={JSON.stringify(conflict.path)}><h3>{conflict.path.join(' / ')}</h3><div className="conflict-options">{(['local', 'remote'] as const).map((side) => <button className={choices[JSON.stringify(conflict.path)] === side ? 'chosen' : ''} key={side} onClick={() => setChoices({ ...choices, [JSON.stringify(conflict.path)]: side })}><strong>{side === 'local' ? '我的修改' : '线上修改'}</strong><pre>{conflict[side].present ? JSON.stringify(conflict[side].value, null, 2).slice(0, 2200) : '删除'}</pre></button>)}</div><details><summary>基准内容</summary><pre>{conflict.base.present ? JSON.stringify(conflict.base.value, null, 2).slice(0, 2200) : '原来不存在'}</pre></details></div>)}<Suspense fallback={<p className="muted">加载差异…</p>}><DiffView before={review.remote.text} after={resolvedText} /></Suspense><label className="field"><span>编辑摘要</span><input maxLength={500} placeholder="可选" value={summary} onChange={(event) => setSummary(event.target.value)} /></label></div><footer className="dialog-actions"><span className="muted">{identity.username} · 修订 {review.remote.revid}</span><button disabled={busy} onClick={() => { publication.current.ids = []; setModal(null); }}>取消</button><button className="primary" disabled={busy || review.conflicts.some((conflict) => !choices[JSON.stringify(conflict.path)])} onClick={() => { void publish(); }}>{busy ? '发布中…' : '确认发布'}</button></footer></Modal>}
+    {(modal === 'review' || syncingReview) && openReview && <Modal title={`${syncingReview ? '同步冲突' : '发布'} · ${pageLabel(openReview.id)}`} wide
+      onClose={() => { if (!busy) { if (!syncingReview) publication.current.ids = []; setModal(null); } }}>
+      <div className="review-content">
+        <ConflictChoices conflicts={openReview.conflicts} choices={choices} onChoose={chooseConflict} />
+        <Suspense fallback={<p className="muted">加载差异…</p>}><DiffView before={openReview.remote.text} after={resolvedText} /></Suspense>
+        {!syncingReview && <label className="field"><span>编辑摘要</span><input maxLength={500} placeholder="可选" value={summary} onChange={(event) => setSummary(event.target.value)} /></label>}
+        {syncingReview && syncError && <p className="error" role="alert">{syncError}</p>}
+      </div>
+      <footer className="dialog-actions"><span className="muted">{!syncingReview && `${identity.username} · `}线上修订 {openReview.remote.revid}</span>
+        <button disabled={busy} onClick={() => { if (!syncingReview) publication.current.ids = []; setModal(null); }}>{syncingReview ? '稍后处理' : '取消'}</button>
+        <button className="primary" disabled={busy || unresolved} onClick={() => { void (syncingReview ? resolveSync() : publish()); }}>
+          {syncingReview ? (busy ? '暂存中…' : '应用到本地草稿') : (busy ? '发布中…' : '确认发布')}
+        </button>
+      </footer>
+    </Modal>}
     {modal === 'results' && <Modal title="发布结果" onClose={() => setModal(null)}><ul className="publish-results">{results.map((result) => <li key={result.id}><strong>{pageLabel(result.id)}</strong><span>{result.status}</span></li>)}</ul><footer className="dialog-actions"><button className="primary" onClick={() => setModal(null)}>完成</button></footer></Modal>}
   </div>;
 }

@@ -142,6 +142,99 @@ test('offers manual conflict resolution and preserves the draft if a new revisio
   await expect(page.getByLabel('消耗', { exact: true })).toHaveValue('84');
 });
 
+test('syncs all pages, silently merges independent edits and lets conflicts be resolved locally', async ({ page, request }) => {
+  await page.goto('/');
+  const sync = page.getByRole('button', { name: '同步', exact: true });
+  await expect(sync).toBeEnabled();
+  const tabs = page.getByRole('navigation', { name: '数据页面' });
+  await page.getByLabel('消耗', { exact: true }).fill('111');
+  await tabs.getByRole('button', { name: '物品信息', exact: true }).click();
+  const description = page.getByRole('textbox', { name: '收集度 100', exact: true });
+  await description.fill('本地草稿的描述');
+  await expect(page.getByText('已暂存', { exact: true })).toBeVisible();
+
+  const locations = await (await request.get('/api/pages/locations')).json();
+  const items = await (await request.get('/api/pages/items')).json();
+  const onlineLocations = JSON.parse(locations.text);
+  onlineLocations.records['地球'].hours = 12;
+  const onlineItems = JSON.parse(items.text);
+  onlineItems.records['淡水']['100'] = '线上更新的描述';
+  onlineItems.records['淡水']['300'] = '线上新增档位';
+  const locationRevision = locations.revid + 200;
+  const itemRevision = items.revid + 300;
+  await page.route('**/api/pages/locations', (route) => route.fulfill({ json: { ...locations, text: JSON.stringify(onlineLocations), revid: locationRevision } }));
+  await page.route('**/api/pages/items', (route) => route.fulfill({ json: { ...items, text: JSON.stringify(onlineItems), revid: itemRevision } }));
+  const reads: string[] = [];
+  page.on('request', (entry) => {
+    const id = new URL(entry.url()).pathname.match(/^\/api\/pages\/([^/]+)$/)?.[1];
+    if (entry.method() === 'GET' && id) reads.push(id);
+  });
+
+  await sync.click();
+  const problem = page.getByRole('list', { name: '同步待处理' });
+  await expect(problem).toContainText('1 处冲突需要处理');
+  expect(reads.sort()).toEqual(['drops', 'fishing', 'items', 'locations', 'recipes', 'shops']);
+  await expect(description).toHaveValue('本地草稿的描述');
+  await expect(page.getByRole('link', { name: `基准修订 ${items.revid}`, exact: true })).toBeVisible();
+  await tabs.getByRole('button', { name: /^地点/ }).click();
+  await expect(page.getByLabel('消耗', { exact: true })).toHaveValue('111');
+  await expect(page.getByLabel('时间（小时）', { exact: true })).toHaveValue('12');
+  await expect(page.getByRole('link', { name: `基准修订 ${locationRevision}`, exact: true })).toBeVisible();
+
+  const open = problem.getByRole('button', { name: '处理物品信息冲突' });
+  await open.click();
+  const review = page.getByRole('dialog', { name: '同步冲突 · 物品信息' });
+  const apply = review.getByRole('button', { name: '应用到本地草稿' });
+  await expect(apply).toBeDisabled();
+  await review.getByRole('button', { name: '稍后处理' }).click();
+  await expect(description).toHaveValue('本地草稿的描述');
+  await description.fill('更新后的本地草稿');
+  await open.click();
+  await review.getByRole('button', { name: /我的修改/ }).click();
+  await apply.click();
+  await expect(review.getByRole('alert')).toHaveText('草稿已变化，请重新同步');
+  await review.getByRole('button', { name: '稍后处理' }).click();
+  await expect(description).toHaveValue('更新后的本地草稿');
+  await sync.click();
+  await open.click();
+  await review.getByRole('button', { name: /我的修改/ }).click();
+  await apply.click();
+  await expect(problem).toHaveCount(0);
+  await expect(page.getByRole('link', { name: `基准修订 ${itemRevision}`, exact: true })).toBeVisible();
+  await expect(description).toHaveValue('更新后的本地草稿');
+  await expect(page.getByRole('textbox', { name: '收集度 300', exact: true })).toHaveValue('线上新增档位');
+  await expect(page.getByText('已暂存', { exact: true })).toBeVisible();
+  expect((await (await request.get('/api/pages/items')).json()).text).toBe(items.text);
+});
+
+test('automatically syncs an existing draft on the first load after a local service restart', async ({ page, request }) => {
+  await page.goto('/');
+  const sync = page.getByRole('button', { name: '同步', exact: true });
+  await expect(sync).toBeEnabled();
+  const cost = page.getByLabel('消耗', { exact: true });
+  const hours = page.getByLabel('时间（小时）', { exact: true });
+  await cost.fill('112');
+  await expect(page.getByText('已暂存', { exact: true })).toBeVisible();
+  const originalHours = await hours.inputValue();
+  const snapshot = await (await request.get('/api/pages/locations')).json();
+  const updated = JSON.parse(snapshot.text);
+  updated.records['地球'].hours = 14;
+  await page.route('**/api/pages/locations', (route) => route.fulfill({ json: { ...snapshot, text: JSON.stringify(updated), revid: snapshot.revid + 400 } }));
+
+  await page.reload();
+  await expect(sync).toBeEnabled();
+  await expect(hours).toHaveValue(originalHours);
+  await page.route('**/api/session', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), instanceId: 'restarted-local-server' } });
+  });
+  await page.reload();
+  await expect(hours).toHaveValue('14');
+  await expect(cost).toHaveValue('112');
+  await expect(page.getByText('已暂存', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: `基准修订 ${snapshot.revid + 400}`, exact: true })).toBeVisible();
+});
+
 test('keeps optional location fields selected while clearing and replacing zero', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '地球', exact: true })).toBeVisible();

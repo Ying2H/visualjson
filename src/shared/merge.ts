@@ -9,6 +9,26 @@ const slot = (value: Json): Slot => ({ present: true, value });
 const same = (a: Slot, b: Slot) => a.present === b.present && (!a.present || equal(a.value, b.value));
 const property = (object: JsonObject, key: string) => Object.hasOwn(object, key) ? slot(object[key]) : absent;
 
+function mergePoolOrder(keys: Set<string>, local: string[], remote: string[]): string[] | undefined {
+  const links = new Map([...keys].map((key) => [key, { next: new Set<string>(), incoming: 0 }]));
+  for (const sequence of [local, remote]) {
+    const retained = sequence.filter((key) => keys.has(key));
+    for (let i = 1; i < retained.length; i++) {
+      const next = retained[i];
+      const link = links.get(retained[i - 1])!;
+      if (!link.next.has(next)) {
+        link.next.add(next);
+        links.get(next)!.incoming++;
+      }
+    }
+  }
+  const ordered = [...keys].filter((key) => links.get(key)!.incoming === 0);
+  for (const key of ordered) {
+    for (const next of links.get(key)!.next) if (--links.get(next)!.incoming === 0) ordered.push(next);
+  }
+  if (ordered.length === keys.size) return ordered;
+}
+
 export function mergeDocuments(base: JsonObject, local: JsonObject, remote: JsonObject): MergeResult {
   const conflicts: Conflict[] = [];
   function conflict(b: Slot, l: Slot, r: Slot, path: Path): Slot {
@@ -47,8 +67,15 @@ export function mergeDocuments(base: JsonObject, local: JsonObject, remote: Json
         const originalKeys = [...bm.keys()];
         const inOriginalOrder = (map: Map<string, Json>) => equal([...map.keys()].filter((key) => bm.has(key)), originalKeys.filter((key) => map.has(key)));
         if (inOriginalOrder(lm) && inOriginalOrder(rm)) {
+          const keys = new Set([...bm.keys(), ...lm.keys(), ...rm.keys()]);
+          for (const key of bm.keys()) {
+            // Exclude pools that both sides deleted or that one side deleted and the other left unchanged.
+            if ((!lm.has(key) && (!rm.has(key) || equal(bm.get(key), rm.get(key)))) || (!rm.has(key) && equal(bm.get(key), lm.get(key)))) keys.delete(key);
+          }
+          const order = mergePoolOrder(keys, [...lm.keys()], [...rm.keys()]);
+          if (!order) return conflict(b, l, r, path);
           const result: Json[] = [];
-          for (const key of new Set([...bm.keys(), ...lm.keys(), ...rm.keys()])) {
+          for (const key of order) {
             const get = (map: Map<string, Json>) => map.has(key) ? slot(map.get(key)!) : absent;
             const child = merge(get(bm), get(lm), get(rm), [...path, result.length]);
             // Keep a conflict placeholder so numeric paths remain stable for resolution.

@@ -13,7 +13,7 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
   return result as T;
 }
 export const api = {
-  async session() { const value = await request<Identity & { csrfToken: string; demo: boolean }>('session'); token = value.csrfToken; return value; },
+  async session() { const value = await request<Identity & { csrfToken: string; demo: boolean; instanceId: string }>('session'); token = value.csrfToken; return value; },
   page: (id: PageId) => request<Snapshot>(`pages/${id}`),
   revision: (id: PageId, revid: number) => request<Snapshot>(`pages/${id}/revisions/${revid}`),
   login: (fields: Record<string, string | boolean>, remember: boolean, continuing = false) => request<LoginResult>('login', { fields, remember, continuing }),
