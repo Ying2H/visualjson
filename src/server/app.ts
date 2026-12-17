@@ -143,19 +143,24 @@ export async function createApp(wiki: WikiPort, vault: SessionVault, port: numbe
     schema: { body: { type: 'object', required: ['id', 'owner', 'expectedRevid', 'expectedPageid', 'starttimestamp', 'text', 'summary'], additionalProperties: false, properties: { id: { enum: PAGES.map((page) => page.id) }, owner: { type: 'string', minLength: 1, maxLength: 255 }, expectedRevid: { type: 'integer', minimum: 1 }, expectedPageid: { type: 'integer', minimum: 1 }, starttimestamp: { type: 'string', format: 'date-time' }, text: { type: 'string', maxLength: 2 * 1024 * 1024 }, summary: { type: 'string', maxLength: 500 } } } },
   }, async (request) => locked(async () => { const saved = await wiki.publish(request.body); await persist(); return saved; }));
 
-  app.post<{ Body: GameScanOptions }>('/api/game-scans', {
+  app.post<{ Body: GameScanOptions & { pageLimit?: number } }>('/api/game-scans', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['descriptions', 'images', 'omitFragments', 'intervalMs'], properties: {
       descriptions: { type: 'boolean' }, images: { type: 'boolean' }, omitFragments: { type: 'boolean' },
       intervalMs: { type: 'integer', minimum: GAME_API_INTERVAL.min, maximum: GAME_API_INTERVAL.max },
       concurrency: { type: 'integer', minimum: GAME_SCAN_CONCURRENCY.min, maximum: GAME_SCAN_CONCURRENCY.max, default: GAME_SCAN_CONCURRENCY.default },
+      pageStart: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      pageEnd: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
       pageLimit: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     } } },
   }, async (request) => {
     if (!cachedUsername) throw new ApiError('gamesession', '请先登录 Wiki', 401);
     if (uploadingImages) throw new ApiError('scanbusy', '物品图片正在上传', 409);
+    const { pageLimit, ...options } = request.body;
+    const pageEnd = options.pageEnd ?? pageLimit;
+    if (pageEnd !== undefined && pageEnd < (options.pageStart ?? 1)) throw new ApiError('scanrange', '结束页不能小于起始页');
     if (gameScan?.state.status === 'scanning' && gameScan.owner === cachedUsername) return gameScan.state;
     closeGameScan();
-    const scan = new GameScan(cachedUsername, request.body);
+    const scan = new GameScan(cachedUsername, { ...options, pageEnd });
     gameScan = scan;
     void locked(() => scan.run(wiki));
     return scan.state;

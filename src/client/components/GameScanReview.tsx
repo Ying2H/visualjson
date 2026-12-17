@@ -133,8 +133,14 @@ export function GameScanReview({ scanId, result, itemText, itemStale, onApply, o
   }
 
   const otherImages = result.images.filter((image) => image.status === 'same' || image.status === 'locked' || image.status === 'unavailable');
+  const { firstPage, pagesScanned, totalPages } = result;
+  const pageRange = firstPage !== undefined && pagesScanned > 1 ? `${firstPage}–${firstPage + pagesScanned - 1}` : firstPage;
   return <Modal title="确认扫描结果" wide onClose={() => { if (!uploading) onClose(); }}>
-    <p className="muted scan-result-count">已扫描 {result.scanned} 件物品，省略 {result.omittedFragments} 件碎片。背包 {result.pagesScanned}/{result.totalPages} 页。Wiki 物品表修订 {result.wikiRevision}。</p>
+    <p className="muted scan-result-count">
+      已扫描 {result.scanned} 件物品，省略 {result.omittedFragments} 件碎片。
+      {pageRange === undefined ? `所选范围内没有背包页（共 ${totalPages} 页）。` : `实际扫描第 ${pageRange} 页（共 ${totalPages} 页）。`}
+      {result.wikiRevision !== undefined && `Wiki 物品表修订 ${result.wikiRevision}。`}
+    </p>
     {result.images.length > 0 && <div className="segmented scan-result-tabs" role="group" aria-label="选择结果类别">
       <button aria-pressed={panel === 'text'} className={panel === 'text' ? 'active' : ''} onClick={() => { setPanel('text'); setError(''); }}>文本{selected.length > 0 && ` · ${selected.length}`}</button>
       <button aria-pressed={panel === 'images'} className={panel === 'images' ? 'active' : ''} onClick={() => { setPanel('images'); setError(''); }}>图片{checkedImages.length > 0 && ` · ${checkedImages.length}`}</button>

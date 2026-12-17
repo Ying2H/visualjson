@@ -149,6 +149,7 @@ details[open] > summary { margin-bottom: 16px; }
 .dialog-actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding-top: 20px; margin-top: 4px; }
 .dialog-actions > .muted { margin-right: auto; }
 .scan-progress { display: block; width: 100%; height: 14px; accent-color: var(--accent); }
+.scan-page-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .scan-result-count { margin-bottom: 8px; }
 .scan-result-tabs { width: fit-content; margin-bottom: 8px; }
 .scan-section { margin: 8px 0 14px; }

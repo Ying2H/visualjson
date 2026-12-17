@@ -7,7 +7,8 @@ export interface GameApiSettings {
 }
 
 export interface GameScanOptions extends GameApiSettings {
-  pageLimit?: number;
+  pageStart?: number;
+  pageEnd?: number;
   descriptions: boolean;
   images: boolean;
   omitFragments: boolean;
@@ -35,7 +36,8 @@ export interface GameImageReview {
 }
 
 export interface GameScanResult {
-  wikiRevision: number;
+  wikiRevision?: number;
+  firstPage?: number;
   pagesScanned: number;
   totalPages: number;
   scanned: number;

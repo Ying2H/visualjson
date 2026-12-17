@@ -101,7 +101,7 @@ describe('local server boundaries', () => {
   it('limits scans to a logged-in session, enforces the scan settings and invalidates a canceled scan', async () => {
     const { app, headers } = await setup();
     const payload = { descriptions: true, images: true, omitFragments: true, intervalMs: 100 };
-    const start = (options: typeof payload & { concurrency?: number; pageLimit?: number } = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
+    const start = (options: typeof payload & { concurrency?: number; pageLimit?: number; pageStart?: number; pageEnd?: number } = payload) => app.inject({ method: 'POST', url: '/api/game-scans', headers, payload: options });
     expect((await start()).statusCode).toBe(401);
     await app.inject({ method: 'POST', url: '/api/login', headers, payload: { fields: { username: 'Scanner' }, remember: false, continuing: false } });
     expect((await start({ ...payload, intervalMs: 99 })).statusCode).toBe(400);
@@ -109,6 +109,9 @@ describe('local server boundaries', () => {
     expect((await start({ ...payload, concurrency: 7 })).statusCode).toBe(400);
     expect((await start({ ...payload, pageLimit: 0 })).statusCode).toBe(400);
     expect((await start({ ...payload, pageLimit: 1.5 })).statusCode).toBe(400);
+    expect((await start({ ...payload, pageStart: 0 })).statusCode).toBe(400);
+    expect((await start({ ...payload, pageEnd: 1.5 })).statusCode).toBe(400);
+    expect((await start({ ...payload, pageStart: 2, pageEnd: 1 })).statusCode).toBe(400);
     const started = await start();
     expect(started.json()).toMatchObject({ status: 'scanning', progress: { phase: 'inventory', steps: 3 } });
     const url = `/api/game-scans/${started.json().id}`;

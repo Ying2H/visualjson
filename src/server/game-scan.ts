@@ -150,21 +150,30 @@ export class GameScan {
   async run(wiki: WikiPort) {
     try {
       if ((await wiki.identity(this.request)).username !== this.owner) throw new ApiError('gamesession', '请先登录对应的 Wiki 账号', 401);
+      const first = await wiki.gameInventory(1, '', this.request);
+      const totalPages = Math.ceil(first.total / first.pageSize);
+      const startPage = this.options.pageStart ?? 1;
+      const endPage = Math.min(this.options.pageEnd ?? totalPages, totalPages);
+      this.controller.signal.throwIfAborted();
+      if (startPage > endPage) {
+        this.state = { id: this.id, status: 'ready', result: {
+          pagesScanned: 0, totalPages, scanned: 0, omittedFragments: 0, changes: [], images: [], descriptionFailures: [],
+        } };
+        return;
+      }
+      const pagesScanned = endPage - startPage + 1;
+      this.report('inventory', 0, pagesScanned);
       const wikiPage = await wiki.read('items', this.request);
       const root = validateText('items', wikiPage.text);
-      const first = await wiki.gameInventory(1, '', this.request);
-      const all = [...first.items];
-      const totalPages = Math.max(1, Math.ceil(first.total / first.pageSize));
-      const pages = Math.min(this.options.pageLimit ?? totalPages, totalPages);
-      this.report('inventory', 1, pages);
-      for (let page = 2; page <= pages; page++) {
+      const all: InventoryItem[] = [];
+      for (let page = startPage; page <= endPage; page++) {
         this.controller.signal.throwIfAborted();
-        const result = await wiki.gameInventory(page, '', this.request);
+        const result = page === 1 ? first : await wiki.gameInventory(page, '', this.request);
         if (result.total !== first.total || result.pageSize !== first.pageSize) throw new ApiError('inventorychanged', '背包在扫描期间发生变化，请重新扫描', 409);
         all.push(...result.items);
-        this.report('inventory', page, pages);
+        this.report('inventory', page - startPage + 1, pagesScanned);
       }
-      const expectedItems = Math.min(first.total, pages * first.pageSize);
+      const expectedItems = Math.min(first.total, endPage * first.pageSize) - (startPage - 1) * first.pageSize;
       if (all.length !== expectedItems || new Set(all.map((item) => item.id)).size !== all.length) throw new ApiError('inventorychanged', '背包分页缺项或重复，请重新扫描', 409);
       const items = this.options.omitFragments ? all.filter((item) => !/^[0-9]{5}碎片$/.test(item.name)) : all;
       if (new Set(items.map((item) => item.name)).size !== items.length) throw new ApiError('inventorychanged', '背包含有无法按名称区分的同名物品');
@@ -190,7 +199,7 @@ export class GameScan {
       }
       this.controller.signal.throwIfAborted();
       this.state = { id: this.id, status: 'ready', result: {
-        wikiRevision: wikiPage.revid, pagesScanned: pages, totalPages, scanned: all.length, omittedFragments: all.length - items.length,
+        wikiRevision: wikiPage.revid, firstPage: startPage, pagesScanned, totalPages, scanned: all.length, omittedFragments: all.length - items.length,
         changes: changes.filter((entry) => entry.missing || entry.descriptions.length), images, descriptionFailures,
       } };
     } catch (error) {
