@@ -1,8 +1,6 @@
 # 地点解锁重构发布记录
 
-日期：2026-11-12。目标站点：<https://wum.hetonger.cn/>。
-
-用户明确授权使用 `.env` 中 `wikiUser` / `wikiKey` 的 MediaWiki BotPassword 进行发布。通过 `action=login` 登录，只在内存中维护会话；未记录、导出或持久化账密、Cookie 与 Token，完成后清理并注销会话。
+日期：2026-11-12。目标站点：<https://wum.hetonger.cn/>。使用 `.env` 中 `wikiUser` / `wikiKey` BotPassword 通过 `action=login` 发布，会话仅存于内存并在完成后注销。
 
 ## 已发布页面
 
@@ -13,39 +11,22 @@
 | [模块:地点数据](https://wum.hetonger.cn/index.php?title=模块:地点数据&oldid=2011) | 1683 | 2011 |
 | [模块:地点介绍](https://wum.hetonger.cn/index.php?title=模块:地点介绍&oldid=2012) | 1899 | 2012 |
 
-只更新以上四页。没有改动其他四个物品 JSON 页面，也没有创建渲染测试页面。
+其余四张物品 JSON 页面未改动。
 
-## 规则与实现
+## 主要变更
 
-- 地点 JSON 全部迁移到 `schemaVersion: 2`，统一 `unlock`，不保留旧格式兼容。
-- 条件支持 `and`、`or`、`have`、`collection`、`equipment`、新增的 `use`，以及节点级 `text`、`addition`。
-- `use` 表示“使用某物品”，不推断数量、消耗或装备状态。
+- 地点 JSON 全部迁至 `schemaVersion: 2`，统一使用 `unlock`。
+- 支持 `and`、`or`、`have`、`collection`、`equipment`、`use` 以及节点级 `text`、`addition`。
 - 月宫：环形山收集度达到 **300%** 且装备放大镜或显微镜。
 - UFO：新增便携式土钥匙装备替代条件。
 - 北月：使用阿波罗？号或阿波罗？号S。
-- 太阳：**持有光环**且时间位于20:00至次日6:00。
-- `模块:地点数据` 校验并调用解锁模块；`模块:地点介绍` 使用统一解析结果，保留模板人工覆盖参数。
-- 发布当时，网页同步支持地点 v2 的基础校验与已有通用树编辑，隐藏旧的独立进入装备项，并阻止将线上 v2 降回 v1。后续本地阶段已实现模块化条件编辑与实际 Lua 预览，没有再次写入 Wiki，见[编辑器说明](UNLOCK_EDITOR.md)。
+- 太阳：持有光环且时间位于 20:00 至次日 6:00。
+- `模块:地点数据` 校验并调用解锁模块，`模块:地点介绍` 复用解析结果并保留人工覆盖参数。
 
-## 发布保护与验证
+## 校验与备份
 
-- 发布前核验四页源修订、内容模型、地点源快照和候选转换方案；`模块:物品通用` 依赖保持修订 786 未变。
-- 更新已有页使用严格 `baserevid`、`nocreate`、账号断言；新模块使用 `createonly`。
-- 不发送会忽略同账号冲突的 `basetimestamp`；不自动覆盖竞争编辑或重复未知状态的写入。
-- 逐页读取并核对发布结果，四页均成功。
-- 使用实际 MediaWiki `action=parse`、真实 Scribunto 和 `地点前往` 模板验证全部 **18 个地点**；渲染没有错误，全部自然语言结果与本地 Lua 一致。
-- `action=parse` 使用临时输入文字，只渲染、不创建页面。
-
-## 备份
-
-发布前公开内容、逐页修订结果及实际渲染 HTML 保存在：
-
-```text
-.local/wiki-unlock-deploy-2026-11-12T01-59-24-426Z-c58a7597/
-```
-
-该目录被 Git 忽略，只含公开页面内容和发布状态，不含认证信息。MediaWiki 历史修订同时保留线上恢复依据。
-
-`npm run unlock:deploy` 是只读预检查，`--apply` 才执行写入。脚本固定预期旧修订和四页范围，因此已完成此次发布后再次运行会因修订变化而停止；不要为重试而随意放宽这些检查。
-
-MediaWiki 不支持跨页事务，此次采用短时间顺序切换。若未来发布中途失败，应先核对已成功页，不自动回滚或继续覆盖。
+- `模块:物品通用` 保持修订 786。
+- 更新已有页带 `baserevid`、`nocreate`、账号断言（不传 `basetimestamp`）；新模块带 `createonly`。
+- 完成后通过 `action=parse` 与真实 Scribunto / `地点前往` 模板验证全部 18 个地点，渲染结果与本地 Lua 一致。
+- 公开原文备份、修订结果与渲染 HTML 位于忽略目录 `.local/wiki-unlock-deploy-2026-11-12T01-59-24-426Z-c58a7597/`。
+- 发布脚本 `scripts/deploy-unlocks.ts`（`unlock:deploy`，默认只读预检查、`--apply` 执行）已于 2026-11-17 迁至相邻 `wymbot-wiki` 仓库，见 [隔离记录](REPOSITORY_SPLIT.md)。

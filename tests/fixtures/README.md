@@ -1,11 +1,10 @@
-# 真实站点只读样例
+# 测试样例
 
-这些 JSON 文件为 Wymbot 共创站五个公开数据页面的修订快照，2026-11-11 通过读取 API 获取，用于离线解析与保真回归测试。
+这里存放从 Wymbot 共创站（<https://wum.hetonger.cn/>）抓取的公开 JSON 快照和本地最小用例，用于离线解析、Schema 校验与回归测试。数据内容归原站点及其贡献者。
 
-来源：<https://wum.hetonger.cn/>。内容归原站点及其贡献者；不将数据内容声明为本项目原创代码。
+- `locations.json`、`recipes.json`、`drops.json`、`items.json`、`shops.json`：2026-11-11 抓取的五张表快照。
+- `fishing.json`：2026-11-17 抓取的 `模板:钓鱼掉落/json` 修订 2114 快照。
+- `locations-unlock-source.json`：2026-11-12 抓取的地点修订 2007，供解锁转换模拟使用。
+- `unlock-cases.json`：本地编写的解锁 v2 最小测试集（含月宫 300% 与 UFO 便携式土钥匙）。
 
-快照包含页面标题、修订号、时间和 JSON 原文，不包含用户账密、Cookie 或 Token。测试不会把样例发布回 Wiki。
-
-`scripts/capture-fixtures.ts` 仅公开读取，并使用独占写入，拒绝覆盖已有样例。
-
-`locations-unlock-source.json` 是 2026-11-12 只读获取的地点修订 2007，单独供一次性转换模拟使用，不替换原有 `locations.json`。`unlock-cases.json` 是本地编写的新条件最小验收数据，包含月宫 300% 和 UFO 新增的便携式土钥匙。
+`scripts/capture-fixtures.ts` 用于公开抓取样例，使用独占写入，避免覆盖已有文件。
