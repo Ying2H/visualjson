@@ -49,12 +49,12 @@ describe('domain schemas', () => {
     expect(validationErrors('drops', { schemaVersion: 1, pools: [{ name: '池', kind: 'travel', drops: [{ item: '水', probabilityStatus: 'unknown', minQuantity: 3, maxQuantity: 1 }] }] })).not.toEqual([]);
     expect(validationErrors('items', { schemaVersion: 2, records: {} })).not.toEqual([]);
   });
-  it.each([[0, '未知'], ['未知', 3], ['未知', '未知']])('accepts explicit unknown drop quantities: %s, %s', (minQuantity, maxQuantity) => {
+  it.each([[0, '未知'], ['未知', 3], ['约 1 个', '>10'], ['9', 2], [3, '1'], ['', '第一阶段\n第二阶段']])('accepts numbers and literal text as drop quantities: %s, %s', (minQuantity, maxQuantity) => {
     const value = { schemaVersion: 1, pools: [{ name: '池', kind: 'travel', drops: [{ item: '水', probabilityStatus: 'unknown', minQuantity, maxQuantity }] }] };
     expect(validationErrors('drops', value)).toEqual([]);
-    expect(() => validateText('drops', JSON.stringify(value))).not.toThrow();
+    expect(validateText('drops', JSON.stringify(value))).toEqual(value);
   });
-  it.each(['未', 'unknown', '1', -1, 0.5])('rejects unsupported drop quantity values: %s', (minQuantity) => {
+  it.each([-1, 0.5, false, null, {}])('rejects unsupported drop quantity values: %s', (minQuantity) => {
     expect(validationErrors('drops', { schemaVersion: 1, pools: [{ name: '池', kind: 'travel', drops: [{ item: '水', probabilityStatus: 'unknown', minQuantity, maxQuantity: '未知' }] }] })).not.toEqual([]);
   });
   it('keeps recipe quantities numeric and selected empty location fields unpublishable', () => {

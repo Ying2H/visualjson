@@ -58,10 +58,11 @@ function RecipeEditor({ data, change }: { data: JsonObject; change: Change }) {
 }
 
 function DropQuantityInput({ label, value, onChange }: { label: string; value: Json | undefined; onChange: (value: Json | undefined) => void }) {
-  return <input aria-label={label} title="非负整数或未知" list="drop-quantity-values" value={typeof value === 'number' || typeof value === 'string' ? value : ''} onChange={(event) => {
+  return <input aria-label={label} title="非负整数或文本" list="drop-quantity-values" value={typeof value === 'number' || typeof value === 'string' ? value : ''} onChange={(event) => {
     const input = event.target.value;
-    // Preserve partial text while typing “未知”; only complete integers become numbers.
-    onChange(input === '' ? undefined : /^[0-9]+$/.test(input) ? Number(input) : input);
+    const number = Number(input);
+    if (Number.isSafeInteger(number) && number >= 0 && String(number) === input) onChange(number);
+    else onChange(input || undefined);
   }} />;
 }
 

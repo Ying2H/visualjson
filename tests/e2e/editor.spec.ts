@@ -261,28 +261,28 @@ test('keeps optional location fields selected while clearing and replacing zero'
   await expect(page.getByLabel('经验', { exact: true })).toHaveValue('12');
 });
 
-test('edits unknown drop quantities without turning them into numbers', async ({ page }) => {
+test('edits and restores literal drop quantities in both columns', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('navigation').getByRole('button', { name: '掉落', exact: true }).click();
   const row = page.locator('.drop-row').first();
-  await row.getByLabel('最小数量', { exact: true }).fill('未');
-  await expect(row.getByLabel('最小数量', { exact: true })).toHaveValue('未');
-  await row.getByLabel('最小数量', { exact: true }).fill('未知');
-  await row.getByLabel('最大数量', { exact: true }).fill('3');
+  await row.getByLabel('最小数量', { exact: true }).fill('约 1 个');
+  await row.getByLabel('最大数量', { exact: true }).fill('>10');
   await expect(page.locator('.validation-details')).toHaveCount(0);
   await expect(page.getByText('已暂存', { exact: true })).toBeVisible();
   await page.reload();
   await page.getByRole('navigation').getByRole('button', { name: '掉落', exact: true }).click();
-  await expect(row.getByLabel('最小数量', { exact: true })).toHaveValue('未知');
-  await row.getByLabel('最大数量', { exact: true }).fill('未知');
+  await expect(row.getByLabel('最小数量', { exact: true })).toHaveValue('约 1 个');
+  await expect(row.getByLabel('最大数量', { exact: true })).toHaveValue('>10');
+  const secondRow = page.locator('.drop-row').nth(1);
+  await secondRow.getByLabel('最小数量', { exact: true }).fill('001');
+  await secondRow.getByLabel('最大数量', { exact: true }).fill('3');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出草稿', exact: true }).click();
   const stream = await (await download).createReadStream();
   let content = ''; for await (const chunk of stream!) content += chunk.toString();
   const exported = JSON.parse(JSON.parse(content).text);
-  expect(exported.pools[0].drops[0].minQuantity).toBe('未知');
-  expect(exported.pools[0].drops[0].maxQuantity).toBe('未知');
-  expect(exported.pools[0].drops[1].minQuantity).toBe(1);
+  expect(exported.pools[0].drops[0]).toMatchObject({ minQuantity: '约 1 个', maxQuantity: '>10' });
+  expect(exported.pools[0].drops[1]).toMatchObject({ minQuantity: '001', maxQuantity: 3 });
 });
 
 test('shows dense one-line drop rows with horizontal scrolling on narrow screens', async ({ page }, testInfo) => {

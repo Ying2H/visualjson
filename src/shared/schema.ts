@@ -6,7 +6,7 @@ import { fishingDataIssues } from './fishing.js';
 const text = { type: 'string' };
 const number = { type: 'number' };
 const quantity = { type: 'integer', minimum: 0 };
-const dropQuantity = { anyOf: [quantity, { const: '未知' }] };
+const dropQuantity = { anyOf: [quantity, text] };
 const descriptions = { type: 'object', propertyNames: { pattern: '^[1-9][0-9]*$' }, additionalProperties: text };
 const nodeMetadata = { text, addition: text };
 const unlockNode = {
