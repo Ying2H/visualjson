@@ -120,3 +120,12 @@ docs/           设计与记录文档
   - [钓鱼来源扩展方案（设计稿）](docs/FISHING_PLAN.md)
   - [钓鱼参考数据核对](docs/FISHING_REFERENCE.md)
   - [验收记录](docs/VERIFICATION.md)
+
+## 许可与数据来源
+
+项目原创代码采用 [MIT License](LICENSE)。
+
+以下来自 Wymbot 共创站（<https://wum.hetonger.cn/>）的内容不在 MIT 授权范围内，版权归原站点及贡献者所有：
+
+- `tests/fixtures/` 中的站点 JSON 快照（`locations.json`、`recipes.json`、`drops.json`、`items.json`、`shops.json`、`fishing.json`、`locations-unlock-source.json`）及 `lua/simulation/locations-v2.json`。
+- `lua/place_data.lua`、`lua/place_intro.lua`（线上 Wiki 模块的只读副本）。

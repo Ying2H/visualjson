@@ -199,7 +199,6 @@ details[open] > summary { margin-bottom: 16px; }
 .publish-results { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 16px; font-size: 13px; }
 .publish-results li { display: flex; flex-direction: column; gap: 5px; }
 .publish-results span { color: var(--muted); font-size: 12px; line-height: 1.7; }
-.tree-editor { min-height: 200px; --jse-theme-color: #3564d8; --jse-theme-color-highlight: #e9eefb; --jse-font-size: 13px; --jse-font-size-mono: 12px; --jse-font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; --jse-background-color: #fff; --jse-panel-background: #f7f8fa; }
 .unlock-editor { margin-bottom: 24px; }
 .unlock-editor > h3 { margin-bottom: 12px; }
 .unlock-tree { max-width: 100%; overflow-x: auto; padding: 2px; scrollbar-width: thin; }

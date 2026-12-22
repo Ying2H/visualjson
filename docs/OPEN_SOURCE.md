@@ -5,7 +5,6 @@
 | 项目 | 用途 | 许可证 |
 | --- | --- | --- |
 | [CodeMirror / React wrapper](https://github.com/uiwjs/react-codemirror) | 源码编辑、高亮、搜索、撤销与差异视图（按需加载） | MIT |
-| [vanilla-jsoneditor](https://github.com/josdejong/svelte-jsoneditor) | 初版通用条件树组件；现已由模块化编辑器替代，不再加载前端包 | ISC |
 | [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) | 语法树与局部编辑（严格禁用注释、尾随逗号、重复键） | MIT |
 | [Ajv](https://github.com/ajv-validator/ajv) | JSON Schema 校验 | MIT |
 | [Radix Dialog](https://www.radix-ui.com/primitives/docs/components/dialog) | 弹窗焦点管理与键盘交互 | MIT |
